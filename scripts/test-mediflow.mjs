@@ -1,0 +1,115 @@
+import {build} from 'esbuild'
+import {DatabaseSync} from 'node:sqlite'
+import assert from 'node:assert/strict'
+import {randomBytes} from 'node:crypto'
+const sql=new DatabaseSync(':memory:')
+sql.exec('CREATE TABLE demos (id TEXT PRIMARY KEY,version INTEGER NOT NULL,state TEXT NOT NULL)')
+globalThis.__MF_TEST_ENV={MEDIFLOW_PII_KEY:randomBytes(32).toString('base64'),DB:{prepare(statement){return {bind(...args){return {async run(){return {meta:sql.prepare(statement).run(...args)}},async first(){return sql.prepare(statement).get(...args)??null}}}}}}}
+globalThis.__MF_TEST_ID=null
+async function moduleFor(path){
+ const {outputFiles}=await build({entryPoints:[path],bundle:true,write:false,format:'esm',platform:'node',plugins:[{name:'test-adapters',setup(b){b.onResolve({filter:/^cloudflare:workers$/},()=>({path:'worker',namespace:'test'}));b.onResolve({filter:/chatgpt-auth$/},()=>({path:'identity',namespace:'test'}));b.onLoad({filter:/.*/,namespace:'test'},a=>({contents:a.path==='worker'?'export const env=globalThis.__MF_TEST_ENV':'export async function getChatGPTUser(){return globalThis.__MF_TEST_ID?{userId:globalThis.__MF_TEST_ID}:null}',loader:'js'}))}}]})
+ return import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].text).toString('base64'))
+}
+const security=await moduleFor('app/server/security.ts');
+const staff=await moduleFor('app/api/staff/route.ts'),portal=await moduleFor('app/api/portal/route.ts')
+async function call(mod,body,token){const method=body?'POST':'GET',r=await mod[method](new Request('https://example.invalid/api',{method,headers:{...(body?{'x-mediflow':'1','Content-Type':'application/json',origin:'https://example.invalid'}:{}),...(token?{authorization:'Bearer '+token}:{})},...(body?{body:JSON.stringify(body)}:{})}));return {status:r.status,body:await r.json()}}
+assert.equal((await call(portal)).status,401);assert.equal((await call(staff,{op:'setup'})).status,401)
+globalThis.__MF_TEST_ID='unit-owner'
+let r=await call(staff,{op:'setup'});assert.equal(r.status,200);const adminKey=r.body.accessKey;assert.equal(adminKey.length,44);assert.equal((await call(staff,{op:'setup'})).status,403)
+for(let i=0;i<3;i++){r=await call(staff,{op:'login',role:'admin',password:'wrong'});assert.equal(r.status,i===2?429:401)}
+assert.equal((await call(staff,{op:'login',role:'admin',password:adminKey})).status,429)
+const auth=sql.prepare('SELECT state FROM demos WHERE id=?').get('mf3-auth:unit-owner');const a=await security.unseal(JSON.parse(auth.state),'mf3-auth:unit-owner');a.credentials.admin.lockedUntil=0;a.credentials.admin.windowUntil=0;sql.prepare('UPDATE demos SET state=? WHERE id=?').run(JSON.stringify(await security.seal(a,'mf3-auth:unit-owner')),'mf3-auth:unit-owner')
+r=await call(staff,{op:'login',role:'admin',password:adminKey});assert.equal(r.status,200);const admin=r.body.token
+const hospital={op:'update',i:0,name:'Example Facility',address:'Fictional address',beds:2,general:4,oxygen:2,vent:1,rate:0,bloodBank:true,on:true,spec:[0,1,2,3,4],extraBeds:{hdu:1},equipment:{},specialistCounts:{'0':2},notificationPhone:'+919000000001',notificationConsent:true}
+assert.equal((await call(portal,hospital)).status,403);assert.equal((await call(portal,hospital,admin)).status,200)
+r=await call(staff,{op:'configure',role:'hospital:0'},admin);assert.equal(r.status,200);const hospitalKey=r.body.accessKey
+r=await call(staff,{op:'login',role:'hospital:0',password:hospitalKey});assert.equal(r.status,200);const reception=r.body.token
+assert.equal((await call(portal,{...hospital,i:1},reception)).status,403)
+assert.equal((await call(portal,{op:'alert'},reception)).status,403)
+const booking={op:'book',i:0,name:'Synthetic Person',phone:'+910000000001',photoCaptured:true,blood:'—',allergy:'unknown',category:0,sub:0,severity:0,icu:false,general:false,bedType:'hdu',whatsappConsent:false,oxygen:true,vent:false,bank:false,ambulance:true,consent:true}
+assert.equal((await call(portal,booking)).status,409)
+const verify={op:'verify',i:0,reference:'test only',confirmed:true}
+assert.equal((await call(portal,verify,reception)).status,409)
+assert.equal((await call(portal,verify,admin)).status,200)
+assert.equal((await call(portal,{...booking,whatsappConsent:true})).status,400)
+r=await call(portal,booking);assert.equal(r.status,200);const p=r.body.passes[0];assert.equal(p.alias,'S••••');assert.equal(p.name,undefined);assert.equal(p.phone,undefined);assert.equal(p.phoneMasked,'••••0001');assert.equal(p.photoCaptured,true);assert.equal(p.qrId,undefined);assert.equal(p.hospitalNotice.state,'not_configured');assert.equal((await call(portal,booking)).status,409)
+const stored=sql.prepare('SELECT state FROM demos WHERE id=?').get('mf3-data:unit-owner').state
+assert(!stored.includes('Synthetic Person'));assert(!stored.includes('+910000000001'));assert(JSON.parse(stored).cipher);assert.equal(JSON.parse(stored).v,2);assert.equal(JSON.parse(auth.state).v,2);assert(!auth.state.includes('credentials'))
+r=await call(portal,undefined,admin);assert.equal(r.body.passes[0].category,undefined);assert.equal(r.body.passes[0].name,undefined)
+assert.equal((await call(portal,{op:'reveal',code:p.code},admin)).status,403)
+r=await call(portal,{op:'reveal',code:p.code},reception);assert.equal(r.body.name,'Synthetic Person');assert.equal(r.body.phone,'+910000000001')
+assert.equal((await call(portal,{op:'decision',i:0,code:p.code,status:'accept'})).status,403)
+r=await call(portal,{op:'decision',i:0,code:p.code,status:'accept'},reception);assert.equal(r.status,200);assert(r.body.passes[0].qrId);assert(r.body.passes[0].acceptedAt);assert.equal(r.body.passes[0].patientAcceptNotice.state,'not_opted_in')
+const field=await moduleFor('app/api/field/route.ts'),backup=await moduleFor('app/api/backup/route.ts')
+assert.equal((await call(backup,{op:'save'},reception)).status,403)
+assert.equal((await call(backup,{op:'save'},admin)).status,200)
+assert.equal((await call(backup,{op:'restore'},admin)).status,409)
+const dispatch={op:'dispatch',code:p.code,kind:'driver'}
+assert.equal((await call(portal,dispatch)).status,409)
+const gps={kind:'driver',lat:1,lng:2,key:(await call(portal,dispatch,reception)).body.issuedKey}
+assert.equal((await call(field,gps)).status,200)
+assert.equal((await call(portal)).body.passes[0].gps.lat,1)
+assert.equal((await call(portal)).body.passes[0].driver,undefined)
+const rx={kind:'doctor',doctor:'Test',registration:'test',text:'Synthetic',key:(await call(portal,{...dispatch,kind:'doctor'},reception)).body.issuedKey}
+assert.equal((await call(field,rx)).status,200)
+assert.equal((await call(field,rx)).status,403)
+assert.equal((await call(portal,undefined,admin)).body.passes[0].rx,undefined)
+r=await call(portal,{op:'decision',i:0,code:p.code,status:'complete'},reception);assert.equal(r.status,200);assert(r.body.passes[0].completedAt);assert.equal(r.body.passes[0].patientCompleteNotice.state,'not_opted_in')
+assert.equal((await call(field,gps)).status,403)
+assert.equal((await call(portal,{...hospital,i:1,extraBeds:{picu:15}},admin)).status,400)
+assert.equal((await call(portal,{...hospital,i:1,spec:[6]},admin)).status,400)
+assert.equal((await call(portal,{...booking,bedType:'picu'})).status,400)
+assert.equal((await call(portal,{...hospital,i:1,name:'Second test'},admin)).status,200)
+assert.equal((await call(portal,{...verify,i:1},admin)).status,200)
+const first=(await call(portal,booking)).body.passes[0]
+assert.equal((await call(portal,{op:'decision',i:0,code:first.code,status:'accept'},reception)).status,200)
+const transfer=await call(portal,{op:'transfer',i:1,code:first.code,consent:true})
+assert.equal(transfer.status,200)
+assert.equal(transfer.body.passes[1].status,'accept')
+const next=transfer.body.passes[0]
+assert.equal((await call(portal,{op:'decision',i:1,code:next.code,status:'accept'},reception)).status,403)
+const done=await call(portal,{op:'decision',i:1,code:next.code,status:'accept'},admin)
+assert.equal(done.body.passes[1].status,'complete')
+assert.equal((await call(staff,{op:'logout'},reception)).status,200)
+assert.equal((await call(portal,undefined,reception)).status,401)
+r=await call(staff,{op:'rotateSelf',currentKey:adminKey},admin);assert.equal(r.status,200);assert.notEqual(r.body.accessKey,adminKey);assert.equal((await call(portal,undefined,admin)).status,401);const newKey=r.body.accessKey;r=await call(staff,{op:'login',role:'admin',password:newKey});assert.equal(r.status,200);const newAdmin=r.body.token;const auth2=sql.prepare('SELECT state FROM demos WHERE id=?').get('mf3-auth:unit-owner');const a2=await security.unseal(JSON.parse(auth2.state),'mf3-auth:unit-owner');for(const s of a2.sessions)s.expires=Date.now()-1;sql.prepare('UPDATE demos SET state=? WHERE id=?').run(JSON.stringify(await security.seal(a2,'mf3-auth:unit-owner')),'mf3-auth:unit-owner');assert.equal((await call(portal,undefined,newAdmin)).status,401);
+globalThis.__MF_TEST_ID='different-account'
+assert.equal((await call(portal,undefined,admin)).status,401)
+assert.equal((await call(portal)).body.passes.length,0)
+console.log('PASS: authentication, 3-attempt lockout, role and hospital scope, encryption, masking, reveal audit, booking lifecycle, logout and identity isolation')
+
+const nearby=await moduleFor('app/api/nearby/route.ts')
+globalThis.__MF_TEST_ID=null;assert.equal((await call(nearby,{lat:28.6,lng:77.2,consent:false})).status,400)
+globalThis.__MF_TEST_ID='test-directory'
+assert.equal((await call(nearby,{lat:28.6,lng:77.2,consent:false})).status,400)
+const originalFetch=globalThis.fetch
+globalThis.fetch=async (url,opts)=>{assert(String(url).startsWith('https://overpass-api.de/api/interpreter?'));assert(new URL(url).searchParams.get('data').includes('28.6'));return Response.json({elements:[{type:'node',id:1,lat:28.601,lon:77.201,tags:{name:'Synthetic Directory Facility'}},{type:'node',id:2,lat:28.602,lon:77.202,tags:{}}]})}
+r=await call(nearby,{lat:28.6001,lng:77.2001,consent:true});assert.equal(r.status,200);assert.equal(r.body.source,'OpenStreetMap');assert.equal(r.body.places.length,1);assert.equal(r.body.places[0].name,'Synthetic Directory Facility');assert.equal(r.body.places[0].price,undefined)
+globalThis.__MF_TEST_ID=null;assert.equal((await call(nearby,{lat:28.6,lng:77.2,consent:true})).status,200)
+let hits=[]
+globalThis.__MF_TEST_ID='expand-test'
+globalThis.fetch=async (url,opts)=>{hits.push(String(url));const body=String(new URL(url).search);if(body.includes('around%3A5000'))return Response.json({elements:[]});assert(body.includes('around%3A25000'));return Response.json({elements:[{type:'node',id:3,lat:28.65,lon:77.22,tags:{name:'Synthetic Expanded Facility'}}]})}
+r=await call(nearby,{lat:28.6,lng:77.2,consent:true});assert.equal(r.status,200);assert.equal(r.body.radius,25000);assert.equal(r.body.places.length,1);assert.equal(hits.length,2)
+globalThis.__MF_TEST_ID='failover-test';globalThis.fetch=async (url,opts)=>String(url).includes('overpass-api.de')?new Response(null,{status:503}):Response.json({elements:[{type:'node',id:3,lat:28.65,lon:77.22,tags:{name:'Synthetic Alternate Facility'}}]})
+r=await call(nearby,{lat:28.6,lng:77.2,consent:true});assert.equal(r.status,200);assert.equal(r.body.places[0].name,'Synthetic Alternate Facility')
+globalThis.__MF_TEST_ID='directory-outage-delhi';globalThis.fetch=async()=>new Response(null,{status:503})
+r=await call(nearby,{lat:28.6,lng:77.2,consent:true});assert.equal(r.status,200);assert.equal(r.body.source,'Delhi government directory');assert(r.body.places.length>0);assert.equal(r.body.places[0].lat,null);assert.equal(r.body.places[0].price,undefined)
+globalThis.__MF_TEST_ID='directory-outage-outside';r=await call(nearby,{lat:19.07,lng:72.87,consent:true});assert.equal(r.status,503)
+globalThis.__MF_TEST_ID='area-test';globalThis.fetch=async (url,opts)=>String(url).includes('nominatim')?Response.json([{type:'suburb',display_name:'Synthetic locality',lat:'28.6',lon:'77.2'}]):Response.json({elements:[{type:'node',id:3,lat:28.65,lon:77.22,tags:{name:'Synthetic Area Facility'}}]})
+r=await call(nearby,{area:'Synthetic locality',consent:true});assert.equal(r.status,200);assert.equal(r.body.areaLabel,'Synthetic locality');assert.equal(r.body.places[0].name,'Synthetic Area Facility')
+globalThis.fetch=originalFetch
+console.log('PASS: public unauthenticated discovery, radius expansion, provider failover and area search')
+const key='crypto-self-test',record={name:'Sensitive test'}
+const e=await security.seal(record,key),e2=await security.seal(record,key)
+assert.equal(e.v,2);assert.notEqual(e.salt,e2.salt);assert.notEqual(e.iv,e2.iv);assert.deepEqual(await security.unseal(e,key),record)
+await assert.rejects(()=>security.unseal(e,'another-account'))
+const damaged=Buffer.from(e.cipher,'base64');damaged[0]^=1
+await assert.rejects(()=>security.unseal({...e,cipher:damaged.toString('base64')},key))
+const iv=randomBytes(12),root=await crypto.subtle.importKey('raw',Buffer.from(globalThis.__MF_TEST_ENV.MEDIFLOW_PII_KEY,'base64'),'AES-GCM',false,['encrypt'])
+const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:new TextEncoder().encode(key)},root,new TextEncoder().encode(JSON.stringify(record)))
+assert.deepEqual(await security.unseal({iv:iv.toString('base64'),cipher:Buffer.from(ct).toString('base64')},key),record)
+const oldAuth={credentials:{},sessions:[],audit:[]};sql.prepare('INSERT INTO demos(id,version,state) VALUES(?,0,?)').run('mf3-auth:legacy-auth',JSON.stringify(oldAuth))
+assert.deepEqual((await security.authRow('legacy-auth')).value,oldAuth)
+assert.equal(JSON.parse(sql.prepare('SELECT state FROM demos WHERE id=?').get('mf3-auth:legacy-auth').state).v,2)
+console.log('PASS: per-record key derivation, nonce and salt uniqueness, tamper rejection, context isolation, legacy read and authentication migration')
+console.log('PASS: consent-gated public directory parsing, approximate GPS, no fabricated rates, phone masking and encrypted storage')

@@ -1,0 +1,39 @@
+{
+  "id": "/",
+  "name": "MediFlow — Smart Admission & Care Coordination",
+  "short_name": "MediFlow",
+  "description": "Private emergency care coordination, hospital bed availability, and encrypted patient pass management.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#faf8f1",
+  "theme_color": "#076a59",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Smart Admission",
+      "short_name": "Admission",
+      "url": "/"
+    }
+  ]
+}
