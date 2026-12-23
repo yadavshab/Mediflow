@@ -39,4 +39,8 @@ npm start
 ## Environment Variables (Optional / Production)
 
 - `MEDIFLOW_PII_KEY` — Base64-encoded 32-byte (256-bit) key for AES-GCM record encryption.
-- `MEDIFLOW_TWILIO_SID`, `MEDIFLOW_TWILIO_VERIFY_SID`, `MEDIFLOW_TWILIO_TOKEN` — Twilio Verify credentials for SMS OTP.
+- `MEDIFLOW_INTEROP_KEY` — Secret key (`X-MediFlow-Interop-Key`, min 24 chars) for hospital HIS/EMR machine-to-machine sync via `/api/fhir` and `/api/hl7`.
+- `MEDIFLOW_WA_PHONE_ID`, `MEDIFLOW_WA_TOKEN`, `MEDIFLOW_WA_APP_SECRET`, `MEDIFLOW_WA_VERIFY_TOKEN` — Meta WhatsApp Cloud API credentials for `/api/whatsapp` (supports `BEDS` / `HOSPITALS` live capacity queries and `TRACK` / `PASS`).
+- `MEDIFLOW_PUBLIC_URL` — Public portal base URL included in WhatsApp replies.
+- `MEDIFLOW_TWILIO_SID`, `MEDIFLOW_TWILIO_VERIFY_SID`, `MEDIFLOW_TWILIO_TOKEN` — Twilio Verify credentials for SMS OTP (`/api/otp`).
+- `MEDIFLOW_GOOGLE_PLACES_KEY` — Optional Google Places API key for `/api/nearby` (falls back to OpenStreetMap Overpass & Delhi directory).

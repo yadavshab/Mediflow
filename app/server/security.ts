@@ -18,7 +18,7 @@ export const digest=async(s:string)=>b64(new Uint8Array(await crypto.subtle.dige
 const PBKDF2_ITERS=100000
 async function passwordHash(password:string,salt:string){const keyMaterial=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits']);const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt:enc.encode('MediFlow:'+salt),iterations:PBKDF2_ITERS,hash:'SHA-256'},keyMaterial,256);return 'pbkdf2$'+b64(new Uint8Array(bits))}
 async function verifyHash(password:string,salt:string,stored:string){if(stored.startsWith('pbkdf2$'))return eq(await passwordHash(password,salt),stored);return eq(await digest(salt+':'+password),stored)}
-function eq(a:string,b:string){let diff=a.length^b.length;for(let i=0;i<Math.max(a.length,b.length);i++)diff|=(a.charCodeAt(i)||0)^(b.charCodeAt(i)||0);return diff===0}
+export function eq(a:string,b:string){let diff=a.length^b.length;for(let i=0;i<Math.max(a.length,b.length);i++)diff|=(a.charCodeAt(i)||0)^(b.charCodeAt(i)||0);return diff===0}
 type Factor={secret:{iv:string;cipher:string};last:number;recovery:string}
 export type Credential={factor?:Factor;pending?:Factor&{until:number};salt:string;hash:string;attempts:number;lockedUntil:number;windowUntil:number}
 type Session={role:string;expires:number;hash:string}
