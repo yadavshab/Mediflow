@@ -1,11 +1,16 @@
-name: Build MediFlow Ops Android APK
+name: Build MediFlow Android APKs (Admin, Hospital, Driver)
 
 on:
   workflow_dispatch:
   push:
     branches: [main]
     paths:
-      - 'android-ops/**'
+      - 'android-admin/**'
+      - 'android-hospital/**'
+      - 'android-driver/**'
+      - 'app/admin/**'
+      - 'app/hospital/**'
+      - 'app/driver/**'
       - 'app/ops/**'
       - '.github/workflows/android-ops-apk.yml'
 
@@ -15,6 +20,16 @@ permissions:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - dir: android-admin
+            apk: MediFlow-Admin-debug.apk
+          - dir: android-hospital
+            apk: MediFlow-Hospital-debug.apk
+          - dir: android-driver
+            apk: MediFlow-Driver-debug.apk
     steps:
       - name: Clone repository (SHA-256 compatible)
         run: git clone --depth 1 https://github.com/${{ github.repository }}.git .
@@ -31,7 +46,7 @@ jobs:
           java-version: '21'
 
       - name: Install Capacitor & generate Android project
-        working-directory: android-ops
+        working-directory: ${{ matrix.dir }}
         run: |
           npm install
           npx cap add android
@@ -42,21 +57,31 @@ jobs:
           npx cap sync android
 
       - name: Build Debug APK
-        working-directory: android-ops/android
+        working-directory: ${{ matrix.dir }}/android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk ../../MediFlow-Ops-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk ../../${{ matrix.apk }}
 
-      - name: Upload MediFlow Ops APK artifact
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MediFlow-Ops-debug-apk
-          path: MediFlow-Ops-debug.apk
+          name: ${{ matrix.apk }}
+          path: ${{ matrix.apk }}
+
+  publish-release:
+    needs: build-apk
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all APKs
+        uses: actions/download-artifact@v4
+        with:
+          path: apks
+          merge-multiple: true
 
       - name: Publish direct APK download release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete ops-latest --yes || true
-          gh release create ops-latest MediFlow-Ops-debug.apk --title "MediFlow Ops Android APK" --notes "Latest MediFlow Ops Android APK for Hospital, Admin & Ambulance Driver."
+          gh release delete apps-latest --repo ${{ github.repository }} --yes || true
+          gh release create apps-latest apks/*.apk --repo ${{ github.repository }} --title "MediFlow Separate Android APKs" --notes "Separate Android APKs for MediFlow Admin, MediFlow Hospital, and MediFlow Driver."

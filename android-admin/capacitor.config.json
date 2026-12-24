@@ -1,0 +1,10 @@
+{
+  "appId": "health.mediflow.admin",
+  "appName": "MediFlow Admin",
+  "webDir": "www",
+  "server": {
+    "url": "https://mediflow.yadavshab-mediflow.workers.dev/admin",
+    "cleartext": false
+  },
+  "android": {"allowMixedContent": false}
+}

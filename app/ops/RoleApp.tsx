@@ -1,0 +1,317 @@
+'use client'
+import Link from 'next/link'
+import {useEffect,useRef,useState} from 'react'
+import {Building2,Languages,LockKeyhole,Moon,ShieldAlert,Sun,Truck} from 'lucide-react'
+import Field from '../Field'
+import InstallApp from '../InstallApp'
+import Staff from '../Staff'
+import {KeyDisplay,StaffLogin,staffReq,type Session} from '../StaffAuth'
+import {initial,type Data} from '../data'
+
+export type RoleTab = 'hospital' | 'admin' | 'driver'
+
+export default function RoleApp({
+  fixedRole,
+}: {
+  fixedRole?: RoleTab
+}) {
+  const [d, setD] = useState<Data>(() => initial())
+  const [sd, setSd] = useState<Data | null>(null)
+  const [session, setSession] = useState<Session | null>(null)
+  const [tab, setTab] = useState<RoleTab>(fixedRole ?? 'hospital')
+  const [hi, setHi] = useState(false)
+  const [dark, setDark] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [loaded, setLoaded] = useState(false)
+  const [lastSync, setLastSync] = useState(0)
+  const [replacementKey, setReplacementKey] = useState('')
+
+  const lock = useRef(false)
+  const sref = useRef<Session | null>(null)
+  const epoch = useRef(0)
+  const t = (e: string, h: string) => (hi ? h : e)
+
+  const activeTab = fixedRole ?? tab
+
+  function clearStaff() {
+    sref.current = null
+    setSession(null)
+    setSd(null)
+  }
+
+  function rotated(key: string) {
+    setReplacementKey(key)
+    clearStaff()
+  }
+
+  async function load() {
+    if (lock.current) return
+    const s = sref.current
+    const rev = ++epoch.current
+    try {
+      const r = await fetch('/api/portal', {cache: 'no-store'})
+      if (r.ok) {
+        const x = (await r.json()) as Data
+        if (!lock.current && rev === epoch.current) {
+          setD(x)
+          setLoaded(true)
+          setLastSync(Date.now())
+        }
+      }
+      if (s) {
+        const sr = await fetch('/api/portal', {
+          cache: 'no-store',
+          headers: {Authorization: `Bearer ${s.token}`},
+        })
+        if (sr.status === 401 || sr.status === 403) {
+          if (sref.current?.token === s.token) clearStaff()
+          return
+        }
+        if (sr.ok && sref.current?.token === s.token && !lock.current && rev === epoch.current) {
+          const sx = (await sr.json()) as Data
+          if (rev === epoch.current) setSd(sx)
+        }
+      }
+    } catch {
+      /* ignore transient offline */
+    }
+  }
+
+  async function logout() {
+    const s = sref.current
+    clearStaff()
+    if (s) {
+      try {
+        await staffReq({op: 'logout'}, s.token)
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  function switchTab(next: RoleTab) {
+    if (fixedRole) return
+    if (sref.current && ((next === 'admin') !== (sref.current.role === 'admin') || next === 'driver')) {
+      void logout()
+    }
+    setTab(next)
+    window.scrollTo(0, 0)
+  }
+
+  function logged(s: Session) {
+    sref.current = s
+    setSession(s)
+    setSd(null)
+    void load()
+  }
+
+  async function mut(body: Record<string, unknown>) {
+    if (lock.current) return false
+    const s = sref.current
+    lock.current = true
+    epoch.current++
+    setNotice('')
+    try {
+      const r = await fetch('/api/portal', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-mediflow': '1',
+          ...(s ? {Authorization: `Bearer ${s.token}`} : {}),
+        },
+        body: JSON.stringify(body),
+      })
+      const x = (await r.json()) as Data & {error?: string; issuedKey?: string}
+      if (!r.ok) {
+        if (s && (r.status === 401 || r.status === 403)) clearStaff()
+        setNotice(x.error || t('Could not save.', 'सहेजा नहीं गया।'))
+        return false
+      }
+      const issued = x.issuedKey
+      delete x.issuedKey
+      if (s && sref.current?.token === s.token) setSd(x)
+      setNotice(t('Saved securely', 'सुरक्षित सहेजा गया'))
+      return issued || true
+    } catch {
+      setNotice(t('Could not save.', 'सहेजा नहीं गया।'))
+      return false
+    } finally {
+      lock.current = false
+      void load()
+    }
+  }
+
+  async function reveal(code: string) {
+    const s = sref.current
+    try {
+      const r = await fetch('/api/portal', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-mediflow': '1',
+          ...(s ? {Authorization: `Bearer ${s.token}`} : {}),
+        },
+        body: JSON.stringify({op: 'reveal', code}),
+      })
+      const x = (await r.json()) as {name?: string; phone?: string}
+      if (r.ok && (!s || sref.current?.token === s.token)) return {name: x.name, phone: x.phone}
+    } catch {
+      /* ignore */
+    }
+  }
+
+  useEffect(() => {
+    let active = true
+    const init = () => {
+      if (!active) return
+      setHi(localStorage.lang === 'hi')
+      setDark(localStorage.theme === 'dark')
+      void load()
+    }
+    const timer = setTimeout(init, 0)
+    const k = setInterval(() => void load(), 5000)
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {})
+    return () => {
+      active = false
+      clearTimeout(timer)
+      clearInterval(k)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    document.documentElement.lang = hi ? 'hi' : 'en'
+    document.documentElement.classList.toggle('dark', dark)
+  }, [hi, dark])
+
+  useEffect(() => {
+    if (!notice) return
+    const k = setTimeout(() => setNotice(''), 5500)
+    return () => clearTimeout(k)
+  }, [notice])
+
+  const brandTitle =
+    fixedRole === 'admin'
+      ? 'MediFlow Admin'
+      : fixedRole === 'hospital'
+        ? 'MediFlow Hospital'
+        : fixedRole === 'driver'
+          ? 'MediFlow Driver'
+          : 'MediFlow Ops'
+
+  return (
+    <>
+      <header>
+        <nav>
+          <span className="brand">
+            <span>
+              {fixedRole === 'admin' ? (
+                <ShieldAlert />
+              ) : fixedRole === 'hospital' ? (
+                <Building2 />
+              ) : fixedRole === 'driver' ? (
+                <Truck />
+              ) : (
+                <LockKeyhole />
+              )}
+            </span>
+            <b>{brandTitle}</b>
+          </span>
+
+          {!fixedRole && (
+            <div className="navlinks">
+              <button className={activeTab === 'hospital' ? 'chosen' : ''} onClick={() => switchTab('hospital')}>
+                <Building2 size={15} /> {t('Hospital', 'अस्पताल')}
+              </button>
+              <button className={activeTab === 'admin' ? 'chosen' : ''} onClick={() => switchTab('admin')}>
+                <ShieldAlert size={15} /> {t('Admin', 'एडमिन')}
+              </button>
+              <button className={activeTab === 'driver' ? 'chosen' : ''} onClick={() => switchTab('driver')}>
+                <Truck size={15} /> {t('Ambulance Driver', 'एम्बुलेंस ड्राइवर')}
+              </button>
+            </div>
+          )}
+
+          <div className="tools">
+            <InstallApp
+              t={t}
+              onInstalled={() => setNotice(t(`${brandTitle} installed!`, `${brandTitle} इंस्टॉल हो गया!`))}
+            />
+            <button
+              onClick={() => {
+                localStorage.lang = hi ? 'en' : 'hi'
+                setHi(!hi)
+              }}
+            >
+              <Languages size={18} />
+              {hi ? 'English' : 'हिन्दी'}
+            </button>
+            <button
+              aria-label="Toggle dark mode"
+              onClick={() => {
+                localStorage.theme = dark ? 'light' : 'dark'
+                setDark(!dark)
+              }}
+            >
+              {dark ? <Sun /> : <Moon />}
+            </button>
+          </div>
+        </nav>
+      </header>
+
+      <main>
+        <div className="syncstrip">
+          <span className={'livechip ' + (loaded ? 'active' : '')}>
+            {loaded ? t('Synced', 'सिंक') : t('Connecting…', 'जुड़ रहा है…')}
+          </span>
+          <small>
+            {lastSync ? `${t('Updated', 'अपडेट')} ${new Date(lastSync).toLocaleTimeString()}` : ''} ·{' '}
+            <Link href="/">{t('Patient portal', 'मरीज़ पोर्टल')}</Link>
+          </small>
+          <button onClick={() => void load()}>{t('Refresh', 'रीफ़्रेश')}</button>
+        </div>
+
+        {(sd?.alert || d.alert) && (
+          <div className="codered">
+            CODE RED · {t('Admin emergency alert active', 'एडमिन आपातकालीन अलर्ट सक्रिय')}
+          </div>
+        )}
+
+        {activeTab === 'driver' ? (
+          <section className="staff">
+            <Field t={t} />
+          </section>
+        ) : session && sd ? (
+          <Staff
+            key={session.role}
+            {...{d: sd, session, mut, t, hi, logout, reveal, onRotated: rotated, refresh: load}}
+          />
+        ) : session ? (
+          <section className="staff">
+            <h2>{t('Loading secure portal…', 'सुरक्षित पोर्टल लोड हो रहा है…')}</h2>
+            <button onClick={() => void logout()}>{t('Lock portal', 'पोर्टल लॉक')}</button>
+          </section>
+        ) : replacementKey ? (
+          <article className="authcard">
+            <h2>{t('Credential changed', 'एक्सेस की बदल गई')}</h2>
+            <KeyDisplay value={replacementKey} t={t} onDone={() => setReplacementKey('')} />
+          </article>
+        ) : (
+          <StaffLogin
+            key={activeTab}
+            admin={activeTab === 'admin'}
+            t={t}
+            names={d.h}
+            onLogin={logged}
+            onAdmin={() => switchTab('admin')}
+          />
+        )}
+      </main>
+      {notice && (
+        <div className="toast" role="status">
+          {notice}
+        </div>
+      )}
+    </>
+  )
+}

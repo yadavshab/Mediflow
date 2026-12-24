@@ -1,0 +1,10 @@
+{
+  "appId": "health.mediflow.hospital",
+  "appName": "MediFlow Hospital",
+  "webDir": "www",
+  "server": {
+    "url": "https://mediflow.yadavshab-mediflow.workers.dev/hospital",
+    "cleartext": false
+  },
+  "android": {"allowMixedContent": false}
+}

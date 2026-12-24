@@ -1,0 +1,10 @@
+{
+  "appId": "health.mediflow.driver",
+  "appName": "MediFlow Driver",
+  "webDir": "www",
+  "server": {
+    "url": "https://mediflow.yadavshab-mediflow.workers.dev/driver",
+    "cleartext": false
+  },
+  "android": {"allowMixedContent": false}
+}
