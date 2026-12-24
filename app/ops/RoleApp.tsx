@@ -99,6 +99,16 @@ export default function RoleApp({
   }
 
   function logged(s: Session) {
+    if (fixedRole === 'admin' && s.role !== 'admin') {
+      void staffReq({op: 'logout'}, s.token).catch(() => {})
+      setNotice(t('Only Admin access keys are allowed in MediFlow Admin.', 'MediFlow Admin में केवल एडमिन की अनुमति है।'))
+      return
+    }
+    if (fixedRole === 'hospital' && !s.role.startsWith('hospital:')) {
+      void staffReq({op: 'logout'}, s.token).catch(() => {})
+      setNotice(t('Only Hospital access keys are allowed in MediFlow Hospital.', 'MediFlow Hospital में केवल अस्पताल की अनुमति है।'))
+      return
+    }
     sref.current = s
     setSession(s)
     setSd(null)
@@ -265,8 +275,13 @@ export default function RoleApp({
             {loaded ? t('Synced', 'सिंक') : t('Connecting…', 'जुड़ रहा है…')}
           </span>
           <small>
-            {lastSync ? `${t('Updated', 'अपडेट')} ${new Date(lastSync).toLocaleTimeString()}` : ''} ·{' '}
-            <Link href="/">{t('Patient portal', 'मरीज़ पोर्टल')}</Link>
+            {lastSync ? `${t('Updated', 'अपडेट')} ${new Date(lastSync).toLocaleTimeString()}` : ''}
+            {!fixedRole && (
+              <>
+                {' '}
+                · <Link href="/">{t('Patient portal', 'मरीज़ पोर्टल')}</Link>
+              </>
+            )}
           </small>
           <button onClick={() => void load()}>{t('Refresh', 'रीफ़्रेश')}</button>
         </div>
@@ -303,7 +318,7 @@ export default function RoleApp({
             t={t}
             names={d.h}
             onLogin={logged}
-            onAdmin={() => switchTab('admin')}
+            onAdmin={fixedRole ? undefined : () => switchTab('admin')}
           />
         )}
       </main>
