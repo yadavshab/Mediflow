@@ -9,15 +9,15 @@ on:
       - 'app/ops/**'
       - '.github/workflows/android-ops-apk.yml'
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: android-ops
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Clone repository (SHA-256 compatible)
+        run: git clone --depth 1 https://github.com/${{ github.repository }}.git .
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -31,6 +31,7 @@ jobs:
           java-version: '21'
 
       - name: Install Capacitor & generate Android project
+        working-directory: android-ops
         run: |
           npm install
           npx cap add android
@@ -41,13 +42,21 @@ jobs:
           npx cap sync android
 
       - name: Build Debug APK
+        working-directory: android-ops/android
         run: |
-          cd android
           chmod +x gradlew
           ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../../MediFlow-Ops-debug.apk
 
-      - name: Upload MediFlow Ops APK
+      - name: Upload MediFlow Ops APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: MediFlow-Ops-debug-apk
-          path: android-ops/android/app/build/outputs/apk/debug/app-debug.apk
+          path: MediFlow-Ops-debug.apk
+
+      - name: Publish direct APK download release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete ops-latest --yes || true
+          gh release create ops-latest MediFlow-Ops-debug.apk --title "MediFlow Ops Android APK" --notes "Latest MediFlow Ops Android APK for Hospital, Admin & Ambulance Driver."
