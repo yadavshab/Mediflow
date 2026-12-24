@@ -1,0 +1,25 @@
+{
+  "name": "MediFlow Ops — Hospital, Admin & Ambulance",
+  "short_name": "MediFlow Ops",
+  "description": "Dedicated operations app for hospital reception, admin command, and ambulance drivers.",
+  "start_url": "/ops",
+  "scope": "/ops",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#063b33",
+  "theme_color": "#076a59",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

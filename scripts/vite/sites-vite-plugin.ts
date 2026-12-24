@@ -177,7 +177,7 @@ export function sites({ mockAuth = true } = {}): Plugin {
       const hostingConfig = resolve(root, ".openai", "hosting.json");
       const drizzleSource = resolve(root, "drizzle");
 
-      await rm(outputDirectory, { recursive: true, force: true });
+      await rm(outputDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       await mkdir(outputDirectory, { recursive: true });
 
       await cp(hostingConfig, resolve(outputDirectory, "hosting.json"));

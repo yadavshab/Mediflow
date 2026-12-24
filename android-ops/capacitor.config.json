@@ -1,0 +1,12 @@
+{
+  "appId": "health.mediflow.ops",
+  "appName": "MediFlow Ops",
+  "webDir": "www",
+  "server": {
+    "url": "https://mediflow.yadavshab-mediflow.workers.dev/ops",
+    "cleartext": false
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}
