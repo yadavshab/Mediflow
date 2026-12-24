@@ -20,25 +20,36 @@ declare global {
 }
 
 declare namespace VinextRouteTypes {
-  type PageRoute = "/";
-  type LayoutRoute = "/";
-  type RouteHandlerRoute = "/api/backup" | "/api/demo" | "/api/field" | "/api/nearby" | "/api/otp" | "/api/portal" | "/api/staff" | "/api/whatsapp";
-  type AppRoute = "/" | "/api/backup" | "/api/demo" | "/api/field" | "/api/nearby" | "/api/otp" | "/api/portal" | "/api/staff" | "/api/whatsapp";
+  type PageRoute = "/" | "/admin" | "/driver" | "/hospital" | "/ops";
+  type LayoutRoute = "/" | "/admin" | "/driver" | "/hospital" | "/ops";
+  type RouteHandlerRoute = "/api/backup" | "/api/demo" | "/api/fhir" | "/api/field" | "/api/hl7" | "/api/integrations" | "/api/nearby" | "/api/otp" | "/api/portal" | "/api/staff" | "/api/whatsapp";
+  type AppRoute = "/" | "/admin" | "/api/backup" | "/api/demo" | "/api/fhir" | "/api/field" | "/api/hl7" | "/api/integrations" | "/api/nearby" | "/api/otp" | "/api/portal" | "/api/staff" | "/api/whatsapp" | "/driver" | "/hospital" | "/ops";
 
   interface ParamMap {
     "/": {};
+    "/admin": {};
     "/api/backup": {};
     "/api/demo": {};
+    "/api/fhir": {};
     "/api/field": {};
+    "/api/hl7": {};
+    "/api/integrations": {};
     "/api/nearby": {};
     "/api/otp": {};
     "/api/portal": {};
     "/api/staff": {};
     "/api/whatsapp": {};
+    "/driver": {};
+    "/hospital": {};
+    "/ops": {};
   }
 
   interface LayoutSlotMap {
     "/": never;
+    "/admin": never;
+    "/driver": never;
+    "/hospital": never;
+    "/ops": never;
   }
 }
 
