@@ -60,7 +60,7 @@ jobs:
         working-directory: ${{ matrix.dir }}/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon
           cp app/build/outputs/apk/debug/app-debug.apk ../../${{ matrix.apk }}
 
       - name: Upload APK artifact
