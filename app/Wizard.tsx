@@ -2,12 +2,12 @@
 import {PhoneVerify} from './PhoneVerify'
 import {useState} from 'react'
 import {HeartPulse,Stethoscope,CheckCircle,ArrowRight,ArrowLeft,Ambulance} from 'lucide-react'
-import {categories,severity,severityHi,matchesSpecialty,hasReportedSpecialty} from './categories'
-import {available,type Data} from './data'
+import {categories,severity,severityHi,hasReportedSpecialty} from './categories'
+import {type Data} from './data'
 import {CameraTool,WatchTool,VoiceTool,speakText,type T} from './CareTools'
 import {useLiveLocation} from './NearbyDirectory'
 import {activeBedTypes,activeSpecialityIds,bedLabel,isIntlPhone,specialities,type BedKey} from './inventory'
-import {km} from './nearby'
+import {DEFAULT_RESPONSE_SLA_MS,inferDiseaseTriage,rankHospitalsForCase} from './triage'
 
 export default function Wizard({
   d,
@@ -42,6 +42,8 @@ export default function Wizard({
   const [photoSkip, Skip] = useState(false)
   const [verified, Verified] = useState('')
   const [waConsent, WA] = useState(false)
+  const [autoSwitch, AutoSwitch] = useState(true)
+  const [slaMs, SlaMs] = useState(DEFAULT_RESPONSE_SLA_MS)
   const geo = useLiveLocation(true, true)
 
   const steps = [
@@ -52,24 +54,21 @@ export default function Wizard({
     t('Confirm request', 'अनुरोध कन्फर्म करें'),
   ]
   const ch = categories[cat]
-  const registered = d.h.map(h => available(d, h.i)).filter(h => h.name && h.verification && h.on && h.fresh)
-  const hospitals = registered
-    .filter(
-      h =>
-        matchesSpecialty(h.spec, cat) &&
-        (bed !== 'icu' || h.beds > 0) &&
-        (bed !== 'general' || h.general > 0) &&
-        (bed === 'icu' || bed === 'general' || bed === 'none' || (h.extraBeds[bed] || 0) > 0) &&
-        (!oxygen || h.oxygen > 0) &&
-        (!vent || h.vent > 0) &&
-        (!bank || h.bloodBank),
-    )
-    .sort((a, b) => {
-      const p = geo.pos
-      if (!p) return 0
-      const dist = (h: typeof a) => (h.lat === null || h.lng === null ? Infinity : km(p, {lat: h.lat, lng: h.lng}))
-      return dist(a) - dist(b)
-    })
+  const rankedHospitals = rankHospitalsForCase(d, {
+    cat,
+    sub: sub >= 0 ? sub : undefined,
+    sev,
+    bed,
+    oxygen,
+    vent,
+    bank,
+    ambulance,
+    pos: geo.pos,
+  })
+  const hospitals = rankedHospitals.map(r => r.hospital)
+  const topAiHospital = cat >= 0 ? rankedHospitals[0] : undefined
+  const selectedRanked = rankedHospitals.find(r => r.hospital.i === hospital)
+  const fallbackRanked = rankedHospitals.find(r => r.hospital.i !== hospital)
 
   const nameValid = name.trim().length >= 2 && name.length <= 80 && /^[\p{L}\p{M} .'-]+$/u.test(name.trim())
   const normalizedPhone = phone.replace(/[ ()-]/g, '')
@@ -92,52 +91,20 @@ export default function Wizard({
   ].filter(Boolean)
 
   function applyVoice(text: string) {
-    const q = text.toLowerCase()
-    const rules: [RegExp, number][] = [
-      [/cardiac|heart|chest|angina|attack|दिल|हृदय|सीने|छाती/, 0],
-      [/neuro|stroke|seizure|brain|paralysis|unconscious|स्ट्रोक|दौरे|दिमाग|लकवा|बेहोश/, 1],
-      [/trauma|accident|bleed|fracture|injury|head|चोट|दुर्घटना|एक्सीडेंट|खून|हड्डी टूटी/, 2],
-      [/breath|asthma|lung|respir|suffocat|सांस|दमा|अस्थमा|फेफड़े/, 3],
-      [/child|pediat|infant|baby|newborn|बच्च|शिशु|नवजात/, 4],
-      [/preg|labor|matern|delivery|गर्भ|प्रसूति|डिलीवरी/, 5],
-      [/burn|fire|scald|acid|जलन|आग|जला/, 6],
-      [/poison|overdose|toxin|जहर|विष|दवा ज्यादा/, 7],
-      [/stomach|abdom|vomit|gastro|गैस्ट्रो|पेट|उल्टी/, 8],
-      [/ortho|bone|spine|joint|हड्डी|रीढ़|जोड़/, 9],
-      [/allerg|swelling|rash|anaphyl|एलर्जी|सूजन/, 10],
-      [/dengue|malaria|fever|sepsis|infection|डेंगू|मलेरिया|बुखार|संक्रमण/, 11],
-      [/kidney|renal|urine|dialysis|गुर्दे|किडनी|पेशाब/, 14],
-      [/snake|bite|dog|rabies|सांप|कुत्ता|काटा/, 15],
-    ]
-    const hit = rules.find(([rx]) => rx.test(q))
-    let matchedCat = cat
-    if (hit) {
-      matchedCat = hit[1]
-      C(hit[1])
-      U(0)
-      H(-1)
-    }
-    let matchedSev = sev
-    if (/critical|urgent|emergency|serious|अति गंभीर|तुरंत|इमरजेंसी/.test(q)) {
-      matchedSev = 3
-      V(3)
-    } else if (/severe|high|गंभीर|ज्यादा/.test(q)) {
-      matchedSev = 2
-      V(2)
-    } else if (/moderate|medium|मध्यम/.test(q)) {
-      matchedSev = 1
-      V(1)
-    }
-    if (/\bicu\b|आईसीयू|आई सी यू/.test(q)) B('icu')
-    else if (/general|सामान्य/.test(q)) B('general')
-    if (/oxygen|o2|ऑक्सीजन/.test(q)) O(true)
-    if (/vent|ventilator|वेंटिलेटर/.test(q)) W(true)
-    if (/blood|ब्लड|रक्त/.test(q)) K(true)
-    if (/ambulance|एम्बुलेंस/.test(q)) A(true)
-    if (hit) {
-      const label = `${categories[matchedCat]?.[hi ? 1 : 0]} · ${(hi ? severityHi : severity)[matchedSev]}`
-      speakText(label)
-    }
+    const guess = inferDiseaseTriage(text)
+    if (!guess) return
+    C(guess.cat)
+    U(guess.sub ?? 0)
+    H(-1)
+    const matchedSev = guess.sev ?? sev
+    if (guess.sev !== undefined) V(guess.sev)
+    if (guess.bed) B(guess.bed)
+    if (guess.oxygen) O(true)
+    if (guess.vent) W(true)
+    if (guess.bank) K(true)
+    if (guess.ambulance) A(true)
+    const label = `${categories[guess.cat]?.[hi ? 1 : 0]} · ${(hi ? severityHi : severity)[matchedSev]}`
+    speakText(label)
   }
 
   async function submit() {
@@ -162,6 +129,9 @@ export default function Wizard({
       vent,
       bank,
       ambulance,
+      autoSwitch,
+      slaMs,
+      aiScore: selectedRanked?.score,
       consent: true,
     })
   }
@@ -217,7 +187,7 @@ export default function Wizard({
               onTranscript={applyVoice}
               matchedLabel={
                 cat >= 0
-                  ? `${t('Selected', 'चयनित')}: ${categories[cat]?.[hi ? 1 : 0]} · ${(hi ? severityHi : severity)[sev]}`
+                  ? `${t('Selected', 'चयनित')}: ${categories[cat]?.[hi ? 1 : 0]} · ${(hi ? severityHi : severity)[sev]}${topAiHospital ? ` · ${t('AI #1 Match', 'AI #1 सुझाव')}: ${topAiHospital.hospital.name} (${topAiHospital.score}%)` : ''}`
                   : undefined
               }
             />
@@ -407,59 +377,92 @@ export default function Wizard({
         {step === 3 && (
           <>
             <h3>
-              {t('Tap a hospital to select immediately', 'तुरंत चुनने के लिए अस्पताल पर टैप करें')} ({hospitals.length})
+              {t('AI-recommended hospitals for this condition — tap any hospital to select immediately', 'इस बीमारी के लिए AI-सुझावित अस्पताल — तुरंत चुनने के लिए टैप करें')} ({rankedHospitals.length})
             </h3>
-            <div className="registeredlist">
-              {hospitals.map(h => (
+            {topAiHospital && (
+              <div className="aimatch">
+                <div className="line">
+                  <span className="aibadge">
+                    ★ {t('AI #1 Best Match', 'AI #1 सर्वश्रेष्ठ')} · {topAiHospital.score}%
+                  </span>
+                  <small>{ch?.[hi ? 1 : 0]}</small>
+                </div>
+                <b>{topAiHospital.hospital.name}</b>
+                <small>
+                  {(hi ? topAiHospital.reasonsHi : topAiHospital.reasonsEn).join(' · ') || topAiHospital.hospital.address}
+                </small>
                 <button
                   type="button"
-                  key={h.i}
-                  className={'hospitalchoice ' + (hospital === h.i ? 'selected' : '')}
+                  className="primary"
                   onClick={() => {
-                    H(h.i)
+                    H(topAiHospital.hospital.i)
                     S(4)
                   }}
                 >
-                  <b>{h.name}</b>
-                  <small>{h.address}</small>
-                  {geo.pos && h.lat !== null && h.lng !== null && (
-                    <small>
-                      {km(geo.pos, {lat: h.lat, lng: h.lng}).toFixed(1)} km · {t('distance', 'दूरी')}
-                    </small>
-                  )}
-                  <strong>
-                    {t('ICU rate', 'आईसीयू दर')}:{' '}
-                    {h.rate ? '₹' + h.rate.toLocaleString('en-IN') + '/day' : t('Not reported', 'नहीं बताई')} ·{' '}
-                    {t('General', 'सामान्य')}:{' '}
-                    {h.generalRate
-                      ? '₹' + h.generalRate.toLocaleString('en-IN') + '/day'
-                      : t('Not reported', 'नहीं बताई')}
-                  </strong>
-                  <small>
-                    {hasReportedSpecialty(h.spec, cat)
-                      ? t('Matching specialty available', 'उपयुक्त विशेषज्ञता उपलब्ध')
-                      : t('General emergency intake', 'सामान्य आपात सेवा')}
-                  </small>
-                  <small>
-                    {h.spec
-                      .filter(j => activeSpecialityIds.includes(j))
-                      .map(j => (hi ? specialities[j]?.[1] : specialities[j]?.[0]))
-                      .filter(Boolean)
-                      .slice(0, 4)
-                      .join(', ')}
-                  </small>
-                  {bedLabel(bed, hi) && (
-                    <strong>
-                      {bedLabel(bed, hi)}: {h.extraBeds[bed] || 0}
-                    </strong>
-                  )}
-                  <span>
-                    ICU {h.beds} · {t('General', 'सामान्य')} {h.general} · O₂ {h.oxygen} ·{' '}
-                    {t('Blood bank', 'ब्लड बैंक')} {h.bloodBank ? '✓' : '—'}
-                  </span>
+                  {t('Select AI Best Match', 'AI सर्वश्रेष्ठ अस्पताल चुनें')} <ArrowRight size={17} />
                 </button>
-              ))}
-              {!hospitals.length && (
+              </div>
+            )}
+            <div className="registeredlist">
+              {rankedHospitals.map((r, rankIdx) => {
+                const h = r.hospital
+                return (
+                  <button
+                    type="button"
+                    key={h.i}
+                    className={'hospitalchoice ' + (hospital === h.i ? 'selected' : '')}
+                    onClick={() => {
+                      H(h.i)
+                      S(4)
+                    }}
+                  >
+                    <span className="aibadge">
+                      #{rankIdx + 1} · {r.score}% {t('AI Match', 'AI मिलान')}
+                    </span>
+                    <b>{h.name}</b>
+                    <small>{h.address}</small>
+                    {r.distanceKm !== null && (
+                      <small>
+                        {r.distanceKm.toFixed(1)} km · {t('distance', 'दूरी')}
+                      </small>
+                    )}
+                    {(hi ? r.reasonsHi : r.reasonsEn).length > 0 && (
+                      <small>{(hi ? r.reasonsHi : r.reasonsEn).join(' · ')}</small>
+                    )}
+                    <strong>
+                      {t('ICU rate', 'आईसीयू दर')}:{' '}
+                      {h.rate ? '₹' + h.rate.toLocaleString('en-IN') + '/day' : t('Not reported', 'नहीं बताई')} ·{' '}
+                      {t('General', 'सामान्य')}:{' '}
+                      {h.generalRate
+                        ? '₹' + h.generalRate.toLocaleString('en-IN') + '/day'
+                        : t('Not reported', 'नहीं बताई')}
+                    </strong>
+                    <small>
+                      {hasReportedSpecialty(h.spec, cat)
+                        ? t('Matching specialty available', 'उपयुक्त विशेषज्ञता उपलब्ध')
+                        : t('General emergency intake', 'सामान्य आपात सेवा')}
+                    </small>
+                    <small>
+                      {h.spec
+                        .filter(j => activeSpecialityIds.includes(j))
+                        .map(j => (hi ? specialities[j]?.[1] : specialities[j]?.[0]))
+                        .filter(Boolean)
+                        .slice(0, 4)
+                        .join(', ')}
+                    </small>
+                    {bedLabel(bed, hi) && (
+                      <strong>
+                        {bedLabel(bed, hi)}: {h.extraBeds[bed] || 0}
+                      </strong>
+                    )}
+                    <span>
+                      ICU {h.beds} · {t('General', 'सामान्य')} {h.general} · O₂ {h.oxygen} ·{' '}
+                      {t('Blood bank', 'ब्लड बैंक')} {h.bloodBank ? '✓' : '—'}
+                    </span>
+                  </button>
+                )
+              })}
+              {!rankedHospitals.length && (
                 <div className="toolpanel">
                   <h3>{t('No hospital matches selected filters', 'चुने गए फ़िल्टर से कोई अस्पताल नहीं मिला')}</h3>
                   <p>
@@ -506,7 +509,44 @@ export default function Wizard({
                 <small>{steps[3]}</small>
                 <h3>{d.h[hospital]?.name}</h3>
                 <p>{d.h[hospital]?.address}</p>
+                {selectedRanked && (
+                  <small className="aibadge">
+                    {selectedRanked.score}% {t('AI Match', 'AI मिलान')}
+                  </small>
+                )}
               </div>
+            </div>
+            <div className="toolpanel">
+              <h3>{t('AI auto-fallback if hospital does not accept', 'अस्पताल द्वारा स्वीकार न करने पर AI ऑटो-विकल्प')}</h3>
+              <label className="consent">
+                <input type="checkbox" checked={autoSwitch} onChange={e => AutoSwitch(e.target.checked)} />
+                {t(
+                  'Automatically search & forward my request to the next best hospital if not accepted within:',
+                  'निर्धारित समय में स्वीकृति न मिलने पर अगले सर्वश्रेष्ठ अस्पताल को स्वतः अनुरोध भेजें:',
+                )}
+              </label>
+              <div className="choices">
+                {[
+                  [120000, t('2 min', '2 मिनट')],
+                  [150000, t('2.5 min (Recommended)', '2.5 मिनट (सुझावित)')],
+                  [180000, t('3 min', '3 मिनट')],
+                ].map(([ms, label]) => (
+                  <button
+                    type="button"
+                    key={ms}
+                    className={slaMs === ms ? 'selected' : ''}
+                    onClick={() => SlaMs(Number(ms))}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {fallbackRanked && (
+                <small>
+                  {t('Next best hospital in AI queue', 'AI सूची में अगला सर्वश्रेष्ठ अस्पताल')}:{' '}
+                  <b>{fallbackRanked.hospital.name}</b> ({fallbackRanked.score}%)
+                </small>
+              )}
             </div>
             <label className="consent">
               <input type="checkbox" checked={consent} onChange={e => X(e.target.checked)} />

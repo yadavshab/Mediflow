@@ -121,3 +121,44 @@ assert.deepEqual((await security.authRow('legacy-auth')).value,oldAuth)
 assert.equal(JSON.parse(sql.prepare('SELECT state FROM demos WHERE id=?').get('mf3-auth:legacy-auth').state).v,2)
 console.log('PASS: per-record key derivation, nonce and salt uniqueness, tamper rejection, context isolation, legacy read and authentication migration')
 console.log('PASS: consent-gated public directory parsing, approximate GPS, no fabricated rates, phone masking and encrypted storage')
+
+const triage=await moduleFor('app/triage.ts')
+const dataMod=await moduleFor('app/data.ts')
+const heartGuess=triage.inferDiseaseTriage('Severe heart attack need ICU oxygen')
+assert.equal(heartGuess.cat,0);assert.equal(heartGuess.sub,1);assert.equal(heartGuess.bed,'icu');assert.equal(heartGuess.oxygen,true)
+const kidneyGuess=triage.inferDiseaseTriage('Acute kidney failure dialysis needed')
+assert.equal(kidneyGuess.cat,14);assert.equal(kidneyGuess.sub,2)
+const sampleData=dataMod.initial()
+const cardiacRanked=triage.rankHospitalsForCase(sampleData,{cat:0,sub:1,sev:3,bed:'icu',oxygen:true})
+assert.equal(cardiacRanked.length,8)
+assert(cardiacRanked[0].score>=cardiacRanked[cardiacRanked.length-1].score)
+assert(cardiacRanked.findIndex(x=>x.hospital.i===2)>cardiacRanked.findIndex(x=>x.hospital.i===0))
+const renalRanked=triage.rankHospitalsForCase(sampleData,{cat:14,sub:2,sev:3,bed:'icu'})
+assert(renalRanked[0].hospital.spec.includes(16)||renalRanked[0].hospital.spec.includes(17))
+
+globalThis.__MF_TEST_ID='escalate-owner'
+patientCookie=''
+const eSetup=(await call(staff,{op:'setup'})).body.accessKey
+const eAdmin=(await call(staff,{op:'login',role:'admin',password:eSetup})).body.token
+const eBook=await call(portal,{op:'book',i:0,name:'Escalation Test',blood:'O+',allergy:'none',category:0,sub:1,severity:3,icu:true,general:false,oxygen:true,vent:false,bank:false,ambulance:false,autoSwitch:true,slaMs:120000,consent:true})
+assert.equal(eBook.status,200)
+const p0=eBook.body.passes[0]
+assert.equal(p0.autoSwitch,true);assert.equal(p0.slaMs,120000);assert(p0.respondBy>p0.created)
+assert.equal((await call(portal,{op:'escalate',code:p0.code,auto:true})).status,409)
+assert.equal((await call(portal,{op:'escalate',code:p0.code,auto:false},eAdmin)).status,409)
+assert.equal((await call(portal,{op:'escalate',code:p0.code,auto:false},undefined,'')).status,409)
+assert.equal((await call(portal,{op:'autoswitch',code:p0.code,enabled:false})).status,200)
+const manEsc=await call(portal,{op:'escalate',code:p0.code,auto:false})
+assert.equal(manEsc.status,200)
+const p1=manEsc.body.passes[0]
+assert.notEqual(p1.i,0);assert.equal(p1.escalatedFrom,p0.code);assert.equal(p1.status,'pending');assert.equal(p1.triedHospitals.length,2)
+assert.equal(manEsc.body.passes[1].status,'cancel');assert.equal(manEsc.body.passes[1].timedOut,true);assert.equal(manEsc.body.passes[1].escalatedTo,p1.code)
+const dRow=sql.prepare('SELECT state FROM demos WHERE id=?').get('mf3-data:escalate-owner')
+const dDec=await security.unseal(JSON.parse(dRow.state),'mf3-data:escalate-owner')
+dDec.passes[0].respondBy=Date.now()-1000
+sql.prepare('UPDATE demos SET state=? WHERE id=?').run(JSON.stringify(await security.seal(dDec,'mf3-data:escalate-owner')),'mf3-data:escalate-owner')
+const autoEsc=await call(portal,{op:'escalate',code:p1.code,auto:true})
+assert.equal(autoEsc.status,200)
+const p2=autoEsc.body.passes[0]
+assert.equal(p2.escalatedFrom,p1.code);assert.equal(p2.triedHospitals.length,3);assert(!p2.triedHospitals.slice(0,2).includes(p2.i))
+console.log('PASS: AI disease triage ranking, manual/timeout auto-escalation, and tried-hospital deduplication')

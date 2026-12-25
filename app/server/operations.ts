@@ -1,7 +1,8 @@
 import {activeBedKeys,activeSpecialityIds} from '../inventory'
 import {z} from 'zod'
-import {available,type Data} from '../data'
+import {available,type Data,type Pass} from '../data'
 import {matchesSpecialty} from '../categories'
+import {DEFAULT_RESPONSE_SLA_MS,rankHospitalsForCase} from '../triage'
 import {prepareNotice} from './notifications'
 import {accessKey} from './security'
 const facility=z.number().int().min(0).max(49),code=z.string().max(15)
@@ -10,6 +11,8 @@ export const operations=[
  z.object({op:z.literal('shift'),i:facility,doctor:z.string().trim().min(2).max(70),specialty:z.number().int().refine(i=>activeSpecialityIds.includes(i)),start:z.number(),end:z.number()}),
  z.object({op:z.literal('removeShift'),i:facility,key:z.string()}),
  z.object({op:z.literal('transfer'),code,i:facility,consent:z.literal(true)}),
+ z.object({op:z.literal('escalate'),code,i:facility.optional(),auto:z.boolean().optional(),lat:z.number().min(-90).max(90).optional(),lng:z.number().min(-180).max(180).optional()}),
+ z.object({op:z.literal('autoswitch'),code,enabled:z.boolean()}),
  z.object({op:z.literal('coverage'),code,result:z.enum(['Review requested','PM-JAY Eligible','Documents needed','Confirmed manually','Declined manually'])}),
  z.object({op:z.literal('abha'),code,abhaId:z.string().trim().min(4).max(60).regex(/^[a-zA-Z0-9._@-]+$/)}),
  z.object({op:z.literal('family'),code,phone:z.string().regex(/^\+[1-9]\d{7,14}$/),consent:z.literal(true)}),
@@ -27,6 +30,27 @@ export async function operate(d:Data,a:z.infer<typeof operations[number]>,role:s
  const p=d.passes.find(x=>x.code===a.code)
  if(!p||p.status==='cancel'||p.status==='pending'&&p.until<=now)return false
  const assigned=role==='hospital:'+p.i
+ if(a.op==='autoswitch'){
+ if(role||!owner||p.ownerId!==owner||p.status!=='pending')return false
+ p.autoSwitch=a.enabled;return {}
+ }
+ if(a.op==='escalate'){
+ if(role||!owner||p.ownerId!==owner||p.status!=='pending'||d.passes.length>=500)return false
+ const sla=p.slaMs??DEFAULT_RESPONSE_SLA_MS
+ const deadline=p.respondBy??((p.created??now)+sla)
+ if(a.auto&&now<deadline)return false
+ const tried=Array.from(new Set([...(p.triedHospitals??[p.i]),p.i]))
+ const ranked=rankHospitalsForCase(d,{cat:p.category??-1,sub:p.sub,sev:p.severity,bed:p.icu?'icu':p.general?'general':p.bedType||'none',oxygen:p.oxygen,vent:p.vent,bank:p.bank,ambulance:p.ambulance,pos:a.lat!==undefined&&a.lng!==undefined?{lat:a.lat,lng:a.lng}:null,exclude:tried})
+ const target=a.i!==undefined?ranked.find(r=>r.hospital.i===a.i):ranked[0]
+ if(!target){
+  if(a.auto){p.status='cancel';p.timedOut=true;delete p.driver;delete p.doctor;delete p.gps;return {}}
+  return false
+ }
+ let nextCode='MF-'+crypto.randomUUID().slice(0,4).toUpperCase();while(d.passes.some(x=>x.code===nextCode))nextCode='MF-'+crypto.randomUUID().slice(0,4).toUpperCase()
+ p.status='cancel';p.timedOut=true;p.escalatedTo=nextCode;delete p.driver;delete p.doctor;delete p.gps
+ const next:Pass={ownerId:p.ownerId,verifiedPhone:p.verifiedPhone,code:nextCode,alias:p.alias,name:p.name,phone:p.phone,photoCaptured:p.photoCaptured,photoData:p.photoData,category:p.category,sub:p.sub,severity:p.severity,icu:p.icu,general:p.general,bedType:p.bedType,oxygen:p.oxygen,vent:p.vent,bank:p.bank,ambulance:p.ambulance,blood:p.blood,allergy:p.allergy,whatsappConsent:p.whatsappConsent,abhaId:p.abhaId,coverage:p.coverage,escalatedFrom:p.code,i:target.hospital.i,created:now,until:now+600000,respondBy:now+sla,slaMs:sla,autoSwitch:p.autoSwitch??true,triedHospitals:[...tried,target.hospital.i],aiScore:target.score,status:'pending'}
+ d.passes.unshift(next);return {job:prepareNotice(next,'hospitalNotice',target.hospital.notificationPhone,target.hospital.notificationConsent)}
+ }
  if(a.op==='family'){
  if(role||!owner||p.ownerId!==owner||p.familyNotice&&p.familyNotice.state!=='not_configured')return false
  return {job:prepareNotice(p,'familyNotice',a.phone,true)}

@@ -70,6 +70,11 @@ button,a,.patientinput,select,textarea{min-height:44px}
 .helpfloat{bottom:calc(16px + env(safe-area-inset-bottom));right:16px}
 .helpfloat button.wa{background:#127749;color:#fff;border:1.5px solid #0d5b37;border-radius:999px;padding:11px 16px;box-shadow:0 8px 24px #0e3b2a45}
 .updatebanner{margin-top:12px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:var(--mint);border:1.5px solid var(--accent);color:var(--ink);padding:12px 15px;border-radius:14px;box-shadow:0 6px 18px #076a591a}
+.aimatch{border:1.5px solid var(--accent);background:var(--mint);border-radius:14px;padding:14px 16px;margin:10px 0 14px;display:grid;gap:6px}
+.aibadge{display:inline-flex;align-items:center;gap:5px;width:fit-content;padding:3px 9px;border-radius:999px;font-size:.76rem;font-weight:700;background:var(--solid);color:#fff}
+.slabar{border:1.5px solid var(--line);background:var(--bg);border-radius:13px;padding:13px;margin:12px 0;display:grid;gap:10px}
+.altlist{display:grid;gap:8px}
+.altitem{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
 @media(max-width:640px){
   nav{min-height:62px;padding-block:8px;gap:8px}
   .brand{font-size:1.22rem}

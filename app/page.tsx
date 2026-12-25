@@ -8,6 +8,7 @@ import {WhatsAppSupport} from './SupportTools'
 import {UpdateChecker} from './UpdateChecker'
 import Footer from './Footer'
 import {initial,type Data} from './data'
+import {DEFAULT_RESPONSE_SLA_MS} from './triage'
 
 const nowMs = () => Date.now()
 
@@ -24,6 +25,7 @@ export default function Home() {
   const epoch = useRef(0)
   const sync = useRef<BroadcastChannel | null>(null)
   const known = useRef<Record<string, string> | null>(null)
+  const escalating = useRef<Set<string>>(new Set())
   const t = (e: string, h: string) => (hi ? h : e)
 
   function checkPatient(x: Data) {
@@ -31,11 +33,19 @@ export default function Home() {
       const change = x.passes.find(
         p => known.current?.[p.code] && known.current[p.code] !== p.status && ['accept', 'complete'].includes(p.status),
       )
+      const escalated = x.passes.find(p => p.escalatedFrom && !known.current?.[p.code])
       if (change) {
         N(
           t(
             'Your request was ' + (change.status === 'accept' ? 'accepted' : 'completed') + '. Your pass is ready.',
             'आपके अनुरोध की स्थिति अपडेट हुई। पास तैयार है।',
+          ),
+        )
+      } else if (escalated) {
+        N(
+          t(
+            'Auto-forwarded to next AI best match: ' + (x.h[escalated.i]?.name || 'Hospital'),
+            'अगले सर्वश्रेष्ठ AI अस्पताल को स्वतः भेजा गया: ' + (x.h[escalated.i]?.name || 'अस्पताल'),
           ),
         )
       }
@@ -175,6 +185,29 @@ export default function Home() {
     return () => clearTimeout(k)
   }, [notice])
 
+  useEffect(() => {
+    const checkAutoEscalate = () => {
+      if (lock.current) return
+      const now = nowMs()
+      const due = d.passes.find(
+        p =>
+          p.status === 'pending' &&
+          p.autoSwitch !== false &&
+          p.until > now &&
+          now >= (p.respondBy ?? ((p.created ?? now) + (p.slaMs ?? DEFAULT_RESPONSE_SLA_MS))) &&
+          !escalating.current.has(p.code),
+      )
+      if (due) {
+        escalating.current.add(due.code)
+        void mut({op: 'escalate', code: due.code, auto: true})
+      }
+    }
+    checkAutoEscalate()
+    const k = setInterval(checkAutoEscalate, 1000)
+    return () => clearInterval(k)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [d.passes])
+
   const titles = [t('Smart admission', 'स्मार्ट प्रवेश'), t('My requests', 'मेरे अनुरोध')]
 
   return (
@@ -313,7 +346,7 @@ export default function Home() {
               </a>
             </details>
             {d.passes.map(p => (
-              <PassView key={p.code} {...{p, d, t, hi, mut, reveal}} />
+              <PassView key={p.code} {...{p, d, t, hi, mut, reveal}} onRetry={() => go(0)} />
             ))}
             {!d.passes.length && (
               <article>
