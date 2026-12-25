@@ -3,7 +3,6 @@ import Link from 'next/link'
 import {useEffect,useRef,useState} from 'react'
 import {Building2,Languages,LockKeyhole,Moon,ShieldAlert,Sun,Truck} from 'lucide-react'
 import Field from '../Field'
-import InstallApp from '../InstallApp'
 import Staff from '../Staff'
 import {KeyDisplay,StaffLogin,staffReq,type Session} from '../StaffAuth'
 import {initial,type Data} from '../data'
@@ -248,10 +247,6 @@ export default function RoleApp({
           )}
 
           <div className="tools">
-            <InstallApp
-              t={t}
-              onInstalled={() => setNotice(t(`${brandTitle} installed!`, `${brandTitle} इंस्टॉल हो गया!`))}
-            />
             <button
               onClick={() => {
                 localStorage.lang = hi ? 'en' : 'hi'

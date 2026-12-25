@@ -6,7 +6,6 @@ import Wizard from './Wizard'
 import {PassView} from './PassView'
 import {Help} from './CareTools'
 import Footer from './Footer'
-import InstallApp from './InstallApp'
 import {initial,type Data} from './data'
 
 const nowMs = () => Date.now()
@@ -195,10 +194,6 @@ export default function Home() {
             ))}
           </div>
           <div className="tools">
-            <InstallApp
-              t={t}
-              onInstalled={() => N(t('MediFlow app installed!', 'MediFlow ऐप इंस्टॉल हो गया!'))}
-            />
             <button
               onClick={() => {
                 localStorage.lang = hi ? 'en' : 'hi'
@@ -217,10 +212,6 @@ export default function Home() {
             >
               {dark ? <Sun /> : <Moon />}
             </button>
-            <a className="call" href="tel:112">
-              <Phone size={16} />
-              {t('Call 112', '112 कॉल')}
-            </a>
           </div>
         </nav>
       </header>

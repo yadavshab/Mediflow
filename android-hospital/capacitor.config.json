@@ -4,7 +4,8 @@
   "webDir": "www",
   "server": {
     "url": "https://mediflow.yadavshab-mediflow.workers.dev/hospital",
-    "cleartext": false
+    "cleartext": false,
+    "allowNavigation": ["mediflow.yadavshab-mediflow.workers.dev"]
   },
   "android": {"allowMixedContent": false}
 }
