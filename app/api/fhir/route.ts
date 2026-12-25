@@ -15,6 +15,7 @@ const jsonFhir = (body: unknown, status = 200) =>
 export async function GET(req: Request) {
   try {
     const user = await identity()
+    if (!user) return noStore({}, 401)
     if (!await rate(`${user}:fhir:GET`, 120)) {
       return noStore({error: 'Rate limit reached.'}, 429, {'Retry-After': '60'})
     }
@@ -33,6 +34,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const user = await identity()
+    if (!user) return noStore({}, 401)
     if (!await rate(`${user}:fhir:POST`, 60)) {
       return noStore({error: 'Rate limit reached.'}, 429, {'Retry-After': '60'})
     }

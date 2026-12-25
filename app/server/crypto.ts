@@ -5,7 +5,11 @@ export const b64=(a:Uint8Array)=>{let s='';for(let i=0;i<a.length;i+=8192)s+=Str
 export const un64=(s:string)=>Uint8Array.from(atob(s),x=>x.charCodeAt(0))
 export type Sealed={iv:string;cipher:string;v?:2;salt?:string}
 const DEV_PII_KEY='bWVkaWZsb3ctZGV2LW9ubHktMzItYnl0ZS1rZXktMDE='
-function root(){const secret=env.MEDIFLOW_PII_KEY||DEV_PII_KEY;const raw=un64(secret);if(raw.length!==32)throw Error('Invalid 256-bit encryption configuration');return raw}
+function root(){
+ const secret=env.MEDIFLOW_PII_KEY||(import.meta.env?.PROD?'':DEV_PII_KEY);
+ if(!secret)throw Error('MEDIFLOW_PII_KEY must be configured in production');
+ const raw=un64(secret);if(raw.length!==32)throw Error('Invalid 256-bit encryption configuration');return raw
+}
 async function hmacKey(purpose:string){const m=await crypto.subtle.importKey('raw',root(),'HKDF',false,['deriveKey']);return crypto.subtle.deriveKey({name:'HKDF',hash:'SHA-256',salt:enc.encode('MediFlow HMAC v1:'+purpose),info:enc.encode(purpose)},m,{name:'HMAC',hash:'SHA-256',length:256},false,['sign','verify'])}
 export async function hmacSign(value:string,purpose='session'){return b64(new Uint8Array(await crypto.subtle.sign('HMAC',await hmacKey(purpose),enc.encode(value))))}
 export async function hmacVerify(value:string,sig:string,purpose='session'){try{return await crypto.subtle.verify('HMAC',await hmacKey(purpose),un64(sig),enc.encode(value))}catch{return false}}

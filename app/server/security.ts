@@ -1,14 +1,28 @@
 import {seal,unseal,b64,un64,bytes,hmacSign,hmacVerify,type Sealed} from './crypto'
 export {seal,unseal,b64,un64,bytes,privateId} from './crypto'
 import {matchStep} from './totp'
-import {env} from 'cloudflare:workers'
+import {env as workerEnv} from 'cloudflare:workers'
 import {getChatGPTUser} from '../chatgpt-auth'
+const env=workerEnv as typeof workerEnv & {MEDIFLOW_REQUIRE_USER?:string}
 const enc=new TextEncoder(), dec=new TextDecoder()
 let schemaReady:Promise<unknown>|null=null
 export const db=()=>{if(!env.DB)throw Error('Storage unavailable');return env.DB}
-async function ensureSchema(){const d=db();if(!schemaReady)schemaReady=d.prepare('CREATE TABLE IF NOT EXISTS demos(id TEXT PRIMARY KEY,version INTEGER NOT NULL,state TEXT NOT NULL)').run().catch(e=>{schemaReady=null;throw e});await schemaReady}
+async function ensureSchema(){const d=db();if(!schemaReady)schemaReady=d.prepare('CREATE TABLE IF NOT EXISTS demos(id TEXT PRIMARY KEY,version INTEGER NOT NULL,state TEXT NOT NULL)').bind().run().catch(e=>{schemaReady=null;throw e});await schemaReady}
 export const noStore=(body:unknown,status=200,extra:Record<string,string>={})=>Response.json(body,{status,headers:{'Cache-Control':'no-store, private','Pragma':'no-cache','Strict-Transport-Security':'max-age=31536000; includeSubDomains; preload','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow',...extra}})
-export async function identity(){return (await getChatGPTUser())?.userId??'local-demo'}
+export async function identity(){const user=(await getChatGPTUser())?.userId??null;if(user)return user;return env.MEDIFLOW_REQUIRE_USER==='true'?null:'local-demo'}
+export async function patientOwner(req:Request):Promise<string|null>{
+ const cookie=req.headers.get('cookie')?.match(/(?:^|;\s*)mf_patient=([A-Za-z0-9+/=_-]{16,48})\.([A-Za-z0-9+/=]{40,60})(?:;|$)/)
+ const header=!cookie?req.headers.get('x-mediflow-patient')?.match(/^([A-Za-z0-9+/=_-]{16,48})\.([A-Za-z0-9+/=]{40,60})$/):null
+ const match=cookie||header
+ if(!match)return null
+ const [,pid,sig]=match
+ return (await hmacVerify('patient:'+pid,sig,'patient-cookie'))?pid:null
+}
+export async function issuePatientCookie(req:Request,pid=b64(bytes(18)).replace(/[+/=]/g,c=>c==='+'?'-':c==='/'?'_':'')){
+ const sig=await hmacSign('patient:'+pid,'patient-cookie')
+ const secure=new URL(req.url).protocol==='https:'?'; Secure':''
+ return {pid,cookie:`mf_patient=${pid}.${sig}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax${secure}`}
+}
 export function validWrite(req:Request){return req.headers.get('x-mediflow')==='1' && (!req.headers.get('origin')||req.headers.get('origin')===new URL(req.url).origin)&&req.headers.get('sec-fetch-site')!=='cross-site'}
 export async function readJSON(req:Request){if(Number(req.headers.get('content-length')||0)>80000)throw Error('Too large');const reader=req.body?.getReader();if(!reader)throw Error('Missing body');let size=0;const parts:Uint8Array[]=[];for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>80000){await reader.cancel();throw Error('Too large')}parts.push(value)}const joined=new Uint8Array(size);let off=0;for(const p of parts){joined.set(p,off);off+=p.length}return JSON.parse(dec.decode(joined))}
 export async function row<T>(id:string,seed:T){await ensureSchema();const d=db();await d.prepare('INSERT OR IGNORE INTO demos(id,version,state) VALUES(?,0,?)').bind(id,JSON.stringify(seed)).run();const r=await d.prepare('SELECT version,state FROM demos WHERE id=?').bind(id).first<{version:number,state:string}>();return {version:r!.version,value:JSON.parse(r!.state) as T}}

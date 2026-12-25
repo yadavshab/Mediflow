@@ -2,7 +2,7 @@ import {operations,operate} from '../../server/operations'
 import {phoneVerified} from '../../server/otp'
 import {initial,emptyHospital,available,normalize,type Data,type Pass} from '../../data'
 import {matchesSpecialty,hasReportedSpecialty} from '../../categories'
-import {identity,noStore,validWrite,readJSON,row,write,seal,unseal,roleFor,rate} from '../../server/security'
+import {identity,noStore,validWrite,readJSON,row,write,seal,unseal,roleFor,rate,patientOwner,issuePatientCookie} from '../../server/security'
 import {z} from 'zod'
 import {activeBedTypes,activeBedKeys,activeSpecialityIds,equipmentTypes,facilities,specialities,isIntlPhone} from '../../inventory'
 import {prepareNotice,dispatchNotice,whatsappCompletionUrl} from '../../server/notifications'
@@ -18,9 +18,9 @@ const input=z.discriminatedUnion('op',[
  z.object({op:z.literal('reveal'),code:z.string().max(15)})
 ])
 const mask=(s:string)=>Array.from(s.trim()).slice(0,1).join('')+'••••'
-function view(d:Data,role:string|null):Data{
+function view(d:Data,role:string|null,owner:string|null=null):Data{
  const staff=role!==null, h=d.h.map(x=>role?.startsWith('hospital:')&&role!=='hospital:'+x.i?{...initial().h[x.i]}:role===null?{...x,verification:x.verification?'verified':'',shifts:[],notificationPhone:'',notificationConsent:false}:x)
- return {h,alert:d.alert,passes:d.passes.filter(p=>!role?.startsWith('hospital:')||role==='hospital:'+p.i).map(p=>{const {name,phone,photoData,qrId,driver,doctor,rx,gps,completionWhatsAppUrl,...rest}=p;return {...rest,...(role===null?{rx}:{}),...(role===null||role==='hospital:'+p.i?{completionWhatsAppUrl}:{}),...(role!=='admin'&&p.status==='accept'?{gps}:{}),...(p.status==='accept'||p.status==='complete'?{qrId}:{}),phoneMasked:phone?'••••'+phone.slice(-4):undefined,alias:mask(name||'Patient'),...(staff&&role==='admin'?{blood:'—',allergy:'masked',category:undefined,sub:undefined,severity:undefined}: {})}}),log:role==='admin'?d.log:[]}
+ return {h,alert:d.alert,passes:d.passes.filter(p=>role===null?!!owner&&p.ownerId===owner:!role.startsWith('hospital:')||role==='hospital:'+p.i).map(p=>{const {ownerId,name,phone,photoData,qrId,driver,doctor,rx,gps,completionWhatsAppUrl,...rest}=p;return {...rest,...(role===null?{rx}:{}),...(role===null||role==='hospital:'+p.i?{completionWhatsAppUrl}:{}),...(role!=='admin'&&p.status==='accept'?{gps}:{}),...(p.status==='accept'||p.status==='complete'?{qrId}:{}),phoneMasked:phone?'••••'+phone.slice(-4):undefined,alias:mask(name||'Patient'),...(staff&&role==='admin'?{blood:'—',allergy:'masked',category:undefined,sub:undefined,severity:undefined}: {})}}),log:role==='admin'?d.log:[]}
 }
 async function run(req:Request){try{
  const user=await identity();if(!user)return noStore({},401)
@@ -32,7 +32,9 @@ async function run(req:Request){try{
  if(req.method==='POST'&&appScope==='admin'&&role!=='admin')return noStore({error:'Admin authentication required.'},403)
  const id='mf3-data:'+user, r=await row(id,await seal(initial(),id));const d=normalize(await unseal<Data>(r.value,id)),now=Date.now()
  if(d.h.every(x=>!x.name)||d.h[0]?.name==='Metro Heart & Trauma Centre'){d.h=initial().h;await write(id,r.version,await seal(d,id))}
- if(req.method==='GET')return noStore(view(d,role))
+ let owner=role===null?await patientOwner(req):null,setCookieHeader:Record<string,string>={}
+ if(role===null&&!owner){const issued=await issuePatientCookie(req);owner=issued.pid;setCookieHeader={'Set-Cookie':issued.cookie}}
+ if(req.method==='GET')return noStore(view(d,role,owner),200,setCookieHeader)
  if(!validWrite(req))return noStore({},403)
  let job:ReturnType<typeof prepareNotice>;
  let a: z.infer<typeof input>;try{a=input.parse(await readJSON(req))}catch{return noStore({error:'Invalid input.'},400)}
@@ -40,10 +42,10 @@ async function run(req:Request){try{
  if(role)return noStore({},403);const h=available(d,a.i)
  if(!h.verification||!h.name||!h.fresh||!h.on||!matchesSpecialty(h.spec,a.category)||a.icu&&!h.beds||a.general&&!h.general||a.vent&&!h.vent||a.oxygen&&!h.oxygen||a.bank&&!h.bloodBank||(Number(a.icu)+Number(a.general)+Number(!!a.bedType)>1)||a.bedType&&!h.extraBeds[a.bedType]||a.whatsappConsent&&(!a.phone||!isIntlPhone(a.phone))||d.passes.length>=500)return noStore({error:'Requested resources unavailable.'},409)
  let code='MF-'+crypto.randomUUID().slice(0,4).toUpperCase();while(d.passes.some(p=>p.code===code))code='MF-'+crypto.randomUUID().slice(0,4).toUpperCase()
- const verifiedPhone=!!a.phone&&await phoneVerified(user,a.phone);const {op,consent,...fields}=a;const p:Pass={verifiedPhone,...fields,alias:'Patient',created:now,until:now+600000,code,status:'pending'};job=prepareNotice(p,'hospitalNotice',h.notificationPhone,h.notificationConsent);d.passes.unshift(p)
+ const verifiedPhone=!!a.phone&&await phoneVerified(user,a.phone);const {op,consent,...fields}=a;const p:Pass={ownerId:owner!,verifiedPhone,...fields,alias:'Patient',created:now,until:now+600000,code,status:'pending'};job=prepareNotice(p,'hospitalNotice',h.notificationPhone,h.notificationConsent);d.passes.unshift(p)
  }else if(a.op==='reveal'){
  const p=d.passes.find(x=>x.code===a.code)
- if(!p||role==='admin'||role!==null&&role!=='hospital:'+p.i)return noStore({},403)
+ if(!p||role==='admin'||(role===null&&(!owner||p.ownerId!==owner))||(role!==null&&role!=='hospital:'+p.i))return noStore({},403)
  if(role!==null&&(!(p.status==='accept'||p.status==='pending'&&p.until>now||p.status==='complete')))return noStore({},403)
  d.log=[{at:now,i:p.i,action:'PII reveal '+(role?'hospital':'patient')},...d.log].slice(0,150)
  return await write(id,r.version,await seal(d,id))?noStore({name:p.name,phone:p.phone,photoData:p.photoData}):noStore({error:'Concurrent change. Try again.'},409)
@@ -58,6 +60,7 @@ async function run(req:Request){try{
  if(role!=='admin'&&role!=='hospital:'+a.i&&!(role===null&&a.status==='cancel'))return noStore({},403)
  const p=d.passes.find(p=>p.i===a.i&&p.code===a.code&&(p.status==='accept'||p.status==='pending'&&p.until>now))
  if(!p)return noStore({},409)
+ if(role===null&&(!owner||p.ownerId!==owner))return noStore({},403)
  const allowed:Record<string,string[]>={pending:['accept','cancel'],accept:['cancel','complete']}
  if(!allowed[p.status]?.includes(a.status))return noStore({},409)
  if(a.status==='accept'){
@@ -67,9 +70,9 @@ async function run(req:Request){try{
  if(p.transferFrom){const origin=d.passes.find(x=>x.code===p.transferFrom);if(origin?.status!=='accept')return noStore({error:'Original request no longer active.'},409);origin.status='complete';origin.completedAt=now;delete origin.driver;delete origin.doctor;delete origin.gps}p.acceptedAt=now;p.qrId=crypto.randomUUID();job=prepareNotice(p,'patientAcceptNotice',p.phone,p.whatsappConsent===true)
  }else if(a.status==='complete'){p.completedAt=now;if(p.phone&&isIntlPhone(p.phone)){whatsappUrl=whatsappCompletionUrl(p.phone,p,d.h[p.i].name,d.h[p.i].address);p.completionWhatsAppUrl=whatsappUrl;job=prepareNotice(p,'patientCompleteNotice',p.phone,true,decodeURIComponent(whatsappUrl.split('text=')[1]||''))}else{job=prepareNotice(p,'patientCompleteNotice',p.phone,p.whatsappConsent===true)}}
  p.status=a.status;if(a.status!=='accept'){delete p.driver;delete p.doctor;delete p.gps}
- }else{const result=await operate(d,a,role);if(!result)return noStore({error:'Check permissions, status and current availability.'},409);job=result.job;issuedKey=result.key}
+ }else{const result=await operate(d,a,role,owner);if(!result)return noStore({error:'Check permissions, status and current availability.'},409);job=result.job;issuedKey=result.key}
  d.log=[{at:now,i:'i'in a?a.i:-1,action:a.op==='decision'?a.status:a.op},...d.log].slice(0,150)
- if(!await write(id,r.version,await seal(d,id)))return noStore({error:'Concurrent update. Try again.'},409);if(issuedKey)return noStore({...view(d,role),issuedKey});if(job){try{await dispatchNotice(id,job);const latest=await row(id,await seal(initial(),id));return noStore({...view(normalize(await unseal<Data>(latest.value,id)),role),...(whatsappUrl?{whatsappUrl}:{})})}catch{/* Booking committed; notification failure must not invite a duplicate booking. */}}return noStore({...view(d,role),...(whatsappUrl?{whatsappUrl}:{})})
+ if(!await write(id,r.version,await seal(d,id)))return noStore({error:'Concurrent update. Try again.'},409);if(issuedKey)return noStore({...view(d,role,owner),issuedKey},200,setCookieHeader);if(job){try{await dispatchNotice(id,job);const latest=await row(id,await seal(initial(),id));return noStore({...view(normalize(await unseal<Data>(latest.value,id)),role,owner),...(whatsappUrl?{whatsappUrl}:{})},200,setCookieHeader)}catch{/* Booking committed; notification failure must not invite a duplicate booking. */}}return noStore({...view(d,role,owner),...(whatsappUrl?{whatsappUrl}:{})},200,setCookieHeader)
  }catch{return noStore({error:'Secure storage unavailable. Please retry later.'},503)}}
 export const GET=run
 export const POST=run

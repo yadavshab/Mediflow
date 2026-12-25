@@ -1,5 +1,8 @@
+import { env as workerEnv } from "cloudflare:workers";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+
+const env = workerEnv as typeof workerEnv & { MEDIFLOW_TRUST_OAI_HEADERS?: string };
 
 export type ChatGPTUser = {
   userId: string;
@@ -19,6 +22,7 @@ const SIGN_OUT_PATH = "/signout-with-chatgpt";
 const CALLBACK_PATH = "/callback";
 
 export async function getChatGPTUser(): Promise<ChatGPTUser | null> {
+  if (env.MEDIFLOW_TRUST_OAI_HEADERS !== "true") return null;
   const requestHeaders = await headers();
   const userId = requestHeaders.get(USER_ID_HEADER);
   const email = requestHeaders.get(USER_EMAIL_HEADER);

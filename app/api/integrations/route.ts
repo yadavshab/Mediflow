@@ -16,6 +16,7 @@ const env = workerEnv as typeof workerEnv & {
 export async function GET() {
   try {
     const user = await identity()
+    if (!user) return noStore({}, 401)
     if (!await rate(`${user}:integrations`, 60)) {
       return noStore({error: 'Rate limit reached.'}, 429, {'Retry-After': '60'})
     }

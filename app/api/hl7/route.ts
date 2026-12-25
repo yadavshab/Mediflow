@@ -40,6 +40,7 @@ async function readHl7Body(req: Request): Promise<string> {
 export async function POST(req: Request) {
   try {
     const user = await identity()
+    if (!user) return hl7Response(buildHl7Ack('0', 'AR', 'Unauthorized'), 401)
     if (!await rate(`${user}:hl7:POST`, 120)) {
       return noStore({error: 'Rate limit reached.'}, 429, {'Retry-After': '60'})
     }

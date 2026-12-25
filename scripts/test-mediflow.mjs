@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import {randomBytes} from 'node:crypto'
 const sql=new DatabaseSync(':memory:')
 sql.exec('CREATE TABLE demos (id TEXT PRIMARY KEY,version INTEGER NOT NULL,state TEXT NOT NULL)')
-globalThis.__MF_TEST_ENV={MEDIFLOW_PII_KEY:randomBytes(32).toString('base64'),DB:{prepare(statement){return {bind(...args){return {async run(){return {meta:sql.prepare(statement).run(...args)}},async first(){return sql.prepare(statement).get(...args)??null}}}}}}}
+globalThis.__MF_TEST_ENV={MEDIFLOW_REQUIRE_USER:'true',MEDIFLOW_PII_KEY:randomBytes(32).toString('base64'),DB:{prepare(statement){return {bind(...args){return {async run(){return {meta:sql.prepare(statement).run(...args)}},async first(){return sql.prepare(statement).get(...args)??null}}}}}}}
 globalThis.__MF_TEST_ID=null
 async function moduleFor(path){
  const {outputFiles}=await build({entryPoints:[path],bundle:true,write:false,format:'esm',platform:'node',plugins:[{name:'test-adapters',setup(b){b.onResolve({filter:/^cloudflare:workers$/},()=>({path:'worker',namespace:'test'}));b.onResolve({filter:/chatgpt-auth$/},()=>({path:'identity',namespace:'test'}));b.onLoad({filter:/.*/,namespace:'test'},a=>({contents:a.path==='worker'?'export const env=globalThis.__MF_TEST_ENV':'export async function getChatGPTUser(){return globalThis.__MF_TEST_ID?{userId:globalThis.__MF_TEST_ID}:null}',loader:'js'}))}}]})
@@ -12,7 +12,8 @@ async function moduleFor(path){
 }
 const security=await moduleFor('app/server/security.ts');
 const staff=await moduleFor('app/api/staff/route.ts'),portal=await moduleFor('app/api/portal/route.ts')
-async function call(mod,body,token){const method=body?'POST':'GET',r=await mod[method](new Request('https://example.invalid/api',{method,headers:{...(body?{'x-mediflow':'1','Content-Type':'application/json',origin:'https://example.invalid'}:{}),...(token?{authorization:'Bearer '+token}:{})},...(body?{body:JSON.stringify(body)}:{})}));return {status:r.status,body:await r.json()}}
+let patientCookie=''
+async function call(mod,body,token,cookieOverride){const method=body?'POST':'GET',ck=cookieOverride!==undefined?cookieOverride:(!token?patientCookie:''),r=await mod[method](new Request('https://example.invalid/api',{method,headers:{...(body?{'x-mediflow':'1','Content-Type':'application/json',origin:'https://example.invalid'}:{}),...(token?{authorization:'Bearer '+token}:{}),...(ck?{cookie:ck}:{})},...(body?{body:JSON.stringify(body)}:{})}));const sc=r.headers.get('set-cookie');if(sc&&!token&&cookieOverride===undefined)patientCookie=sc.split(';')[0];return {status:r.status,body:await r.json()}}
 assert.equal((await call(portal)).status,401);assert.equal((await call(staff,{op:'setup'})).status,401)
 globalThis.__MF_TEST_ID='unit-owner'
 let r=await call(staff,{op:'setup'});assert.equal(r.status,200);const adminKey=r.body.accessKey;assert.equal(adminKey.length,44);assert.equal((await call(staff,{op:'setup'})).status,403)
@@ -31,13 +32,19 @@ assert.equal((await call(portal,booking)).status,409)
 const verify={op:'verify',i:0,reference:'test only',confirmed:true}
 assert.equal((await call(portal,verify,reception)).status,409)
 assert.equal((await call(portal,verify,admin)).status,200)
-assert.equal((await call(portal,{...booking,whatsappConsent:true})).status,400)
+assert.equal((await call(portal,{...booking,phone:'invalid',whatsappConsent:true})).status,400)
 r=await call(portal,booking);assert.equal(r.status,200);const p=r.body.passes[0];assert.equal(p.alias,'S••••');assert.equal(p.name,undefined);assert.equal(p.phone,undefined);assert.equal(p.phoneMasked,'••••0001');assert.equal(p.photoCaptured,true);assert.equal(p.qrId,undefined);assert.equal(p.hospitalNotice.state,'not_configured');assert.equal((await call(portal,booking)).status,409)
 const stored=sql.prepare('SELECT state FROM demos WHERE id=?').get('mf3-data:unit-owner').state
 assert(!stored.includes('Synthetic Person'));assert(!stored.includes('+910000000001'));assert(JSON.parse(stored).cipher);assert.equal(JSON.parse(stored).v,2);assert.equal(JSON.parse(auth.state).v,2);assert(!auth.state.includes('credentials'))
 r=await call(portal,undefined,admin);assert.equal(r.body.passes[0].category,undefined);assert.equal(r.body.passes[0].name,undefined)
 assert.equal((await call(portal,{op:'reveal',code:p.code},admin)).status,403)
+assert.equal((await call(portal,undefined,undefined,'')).body.passes.length,0)
+assert.equal((await call(portal,{op:'reveal',code:p.code},undefined,'')).status,403)
+assert.equal((await call(portal,{op:'decision',i:0,code:p.code,status:'cancel'},undefined,'')).status,403)
+assert.equal((await call(portal,{op:'delete',code:p.code})).status,400)
 r=await call(portal,{op:'reveal',code:p.code},reception);assert.equal(r.body.name,'Synthetic Person');assert.equal(r.body.phone,'+910000000001')
+await call(portal,{...hospital,rate:99999,generalRate:88888},reception)
+assert.equal((await call(portal,undefined,reception)).body.h[0].rate,0)
 assert.equal((await call(portal,{op:'decision',i:0,code:p.code,status:'accept'})).status,403)
 r=await call(portal,{op:'decision',i:0,code:p.code,status:'accept'},reception);assert.equal(r.status,200);assert(r.body.passes[0].qrId);assert(r.body.passes[0].acceptedAt);assert.equal(r.body.passes[0].patientAcceptNotice.state,'not_opted_in')
 const field=await moduleFor('app/api/field/route.ts'),backup=await moduleFor('app/api/backup/route.ts')
@@ -54,8 +61,9 @@ const rx={kind:'doctor',doctor:'Test',registration:'test',text:'Synthetic',key:(
 assert.equal((await call(field,rx)).status,200)
 assert.equal((await call(field,rx)).status,403)
 assert.equal((await call(portal,undefined,admin)).body.passes[0].rx,undefined)
-r=await call(portal,{op:'decision',i:0,code:p.code,status:'complete'},reception);assert.equal(r.status,200);assert(r.body.passes[0].completedAt);assert.equal(r.body.passes[0].patientCompleteNotice.state,'not_opted_in')
+r=await call(portal,{op:'decision',i:0,code:p.code,status:'complete'},reception);assert.equal(r.status,200);assert(r.body.passes[0].completedAt);assert.equal(r.body.passes[0].patientCompleteNotice.state,'not_configured')
 assert.equal((await call(field,gps)).status,403)
+sql.prepare('DELETE FROM demos WHERE id=?').run('rl3:unit-owner:POST')
 assert.equal((await call(portal,{...hospital,i:1,extraBeds:{picu:15}},admin)).status,400)
 assert.equal((await call(portal,{...hospital,i:1,spec:[6]},admin)).status,400)
 assert.equal((await call(portal,{...booking,bedType:'picu'})).status,400)
