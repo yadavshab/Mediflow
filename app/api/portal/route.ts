@@ -1,6 +1,4 @@
-import {env as workerEnv} from 'cloudflare:workers'
 import {operations,operate} from '../../server/operations'
-const env=workerEnv as typeof workerEnv & {MEDIFLOW_ALLOW_PATIENT_DELETE?:string}
 import {phoneVerified} from '../../server/otp'
 import {initial,emptyHospital,available,normalize,type Data,type Pass} from '../../data'
 import {matchesSpecialty,hasReportedSpecialty} from '../../categories'
@@ -17,7 +15,6 @@ const input=z.discriminatedUnion('op',[
  z.object({op:z.literal('update'),i:idx,name:z.string().trim().min(2).max(100),address:z.string().trim().min(2).max(200),lat:z.number().min(-90).max(90).nullable().optional(),lng:z.number().min(-180).max(180).nullable().optional(),publicPhone:z.string().max(40).regex(/^[+0-9 ()-]*$/).optional(),beds:qty,general:qty,oxygen:qty,bloodBank:z.boolean(),vent:qty,rate:z.number().int().min(0).max(999999),generalRate:z.number().int().min(0).max(999999).optional(),extraBeds:countObject(activeBedTypes.map(x=>x[0])).optional(),equipment:countObject(equipmentTypes.map(x=>x[0])).optional(),facilityServices:z.array(z.enum(facilities.map(x=>x[0]) as [typeof facilities[number][0],...typeof facilities[number][0][]])).max(facilities.length).optional(),specialistCounts:countObject(activeSpecialityIds.map(String)).optional(),notificationPhone:z.string().regex(/^\+[1-9][0-9]{7,14}$/).or(z.literal('')).optional(),notificationConsent:z.boolean().optional(),on:z.boolean(),spec:z.array(z.number().int().min(0).max(specialities.length-1)).max(activeSpecialityIds.length).refine(ids=>ids.every(i=>activeSpecialityIds.includes(i)))}),
  z.object({op:z.literal('decision'),code:z.string().max(15),status:z.enum(['accept','cancel','complete']),i:idx,confirmed:z.boolean().optional()}),
  z.object({op:z.literal('alert')}),
- z.object({op:z.literal('delete'),code:z.string().max(15)}),
  z.object({op:z.literal('reveal'),code:z.string().max(15)})
 ])
 const mask=(s:string)=>Array.from(s.trim()).slice(0,1).join('')+'••••'
@@ -55,9 +52,8 @@ async function run(req:Request){try{
  if(role==='admin'){while(d.h.length<=a.i)d.h.push(emptyHospital(d.h.length))}
  if(!d.h[a.i])return noStore({error:'Invalid facility slot.'},400)
  if(role!=='admin'&&(!d.h[a.i].name||d.h[a.i].name!==a.name||d.h[a.i].address!==a.address||(a.lat!==undefined&&a.lat!==d.h[a.i].lat)||(a.lng!==undefined&&a.lng!==d.h[a.i].lng)||(a.publicPhone!==undefined&&a.publicPhone!==d.h[a.i].publicPhone)||(a.notificationPhone!==undefined&&a.notificationPhone!==d.h[a.i].notificationPhone)||(a.notificationConsent!==undefined&&a.notificationConsent!==d.h[a.i].notificationConsent)))return noStore({},403)
- if(a.notificationConsent&&!a.notificationPhone&&!d.h[a.i].notificationPhone)return noStore({error:'Notification requires a confirmed international number.'},400);if(d.h[a.i].name!==a.name||d.h[a.i].address!==a.address)d.h[a.i].verification='';const {op,...fields}=a;d.h[a.i]={...d.h[a.i],...fields,extraBeds:{...d.h[a.i].extraBeds,...fields.extraBeds},specialistCounts:{...d.h[a.i].specialistCounts,...fields.specialistCounts},updated:now}
+ if(a.notificationConsent&&!a.notificationPhone&&!d.h[a.i].notificationPhone)return noStore({error:'Notification requires a confirmed international number.'},400);if(d.h[a.i].name!==a.name||d.h[a.i].address!==a.address)d.h[a.i].verification='';const {op,...fields}=a;if(role!=='admin'){fields.rate=d.h[a.i].rate;fields.generalRate=d.h[a.i].generalRate}d.h[a.i]={...d.h[a.i],...fields,extraBeds:{...d.h[a.i].extraBeds,...fields.extraBeds},specialistCounts:{...d.h[a.i].specialistCounts,...fields.specialistCounts},updated:now}
  }else if(a.op==='alert'){if(role!=='admin')return noStore({},403);d.alert=!d.alert}
- else if(a.op==='delete'){if(env.MEDIFLOW_ALLOW_PATIENT_DELETE!=='true')return noStore({error:'Data deletion is disabled by administrator.'},403);if(role!==null)return noStore({},403);const p=d.passes.find(x=>x.code===a.code);if(!p||p.status==='accept'||p.status==='pending'&&p.until>now)return noStore({},409);d.passes=d.passes.filter(x=>x.code!==a.code)}
  else if(a.op==='decision'){
  if(role!=='admin'&&role!=='hospital:'+a.i&&!(role===null&&a.status==='cancel'))return noStore({},403)
  const p=d.passes.find(p=>p.i===a.i&&p.code===a.code&&(p.status==='accept'||p.status==='pending'&&p.until>now))

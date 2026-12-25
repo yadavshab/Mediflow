@@ -1,12 +1,14 @@
+import {env as workerEnv} from 'cloudflare:workers'
 import {base32,matchStep} from '../../server/totp'
-import {seal,unseal,b64,bytes,un64,digest} from '../../server/security'
+import {seal,unseal,b64,bytes,un64,digest,eq} from '../../server/security'
+const env=workerEnv as typeof workerEnv & {MEDIFLOW_ADMIN_SETUP_KEY?:string}
 import {identity,noStore,validWrite,readJSON,authRow,authId,write,makeCredential,accessKey,isRole,roleFor,event,signIn,rate,verifyCredential} from '../../server/security'
 export async function GET(req:Request){const id=await identity();if(!id)return noStore({},401);if(!await rate(id+':staff-get',60))return noStore({},429);const r=await authRow(id),role=await roleFor(id,req);return noStore({factor:role?!!r.value.credentials[role]?.factor:undefined,alerts:role?r.value.audit.filter(a=>(role==='admin'||a.role===role)&&a.at>Date.now()-86400000&&/failed|denied|blocked|recovery/.test(a.action)).slice(0,8):undefined,setupRequired:!r.value.credentials.admin,role,configured:role==='admin'?Object.keys(r.value.credentials):undefined,audit:role==='admin'?r.value.audit:undefined})}
 export async function POST(req:Request){const id=await identity();if(!id)return noStore({},401);if(!validWrite(req))return noStore({},403);if(!await rate(id+':staff-post',20))return noStore({error:'Too many requests. Try again in a minute.'},429)
  let b:Record<string,unknown>;try{b=await readJSON(req) as Record<string,unknown>}catch{return noStore({},400)}
  if(!b||typeof b!=='object')return noStore({},400);if(b.op==='login'){if(!isRole(b.role)||typeof b.password!=='string'||b.password.length>128)return noStore({},400);return signIn(id,b.role,b.password,typeof b.otp==='string'&&b.otp.length<=64?b.otp:'')}
  const r=await authRow(id),role=await roleFor(id,req);let generated:string|undefined
- if(b.op==='setup'){if(r.value.credentials.admin)return noStore({error:'Setup unavailable.'},403);generated=accessKey();r.value.credentials.admin=await makeCredential(generated);event(r.value,'admin configured','admin')}
+ if(b.op==='setup'){if(r.value.credentials.admin)return noStore({error:'Setup unavailable.'},403);if(env.MEDIFLOW_ADMIN_SETUP_KEY&&(typeof b.setupKey!=='string'||!eq(b.setupKey,env.MEDIFLOW_ADMIN_SETUP_KEY)))return noStore({error:'Setup authorization required.'},403);generated=accessKey();r.value.credentials.admin=await makeCredential(generated);event(r.value,'admin configured','admin')}
  else if(b.op==='configure'){if(role!=='admin'||!isRole(b.role)||b.role==='admin')return noStore({error:'Admin authorization required.'},403);generated=accessKey();r.value.credentials[b.role]={...await makeCredential(generated),factor:r.value.credentials[b.role]?.factor};r.value.sessions=r.value.sessions.filter(s=>s.role!==b.role);event(r.value,'credential rotated',b.role)}
  else if(b.op==='confirmFactor'){
  if(!role)return noStore({},403)
