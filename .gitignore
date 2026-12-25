@@ -40,6 +40,7 @@ yarn-error.log*
 /.codex/
 /outputs/
 /work/
+/apks/
 
 # OS metadata
 .DS_Store

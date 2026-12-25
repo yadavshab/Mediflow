@@ -1,6 +1,6 @@
 {
   "name": "mediflow-patient-android",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "dependencies": {"@capacitor/android": "^7.0.0", "@capacitor/core": "^7.0.0"},
   "devDependencies": {"@capacitor/cli": "^7.0.0"}
