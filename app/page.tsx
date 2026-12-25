@@ -5,6 +5,7 @@ import Scene from './Scene'
 import Wizard from './Wizard'
 import {PassView} from './PassView'
 import {WhatsAppSupport} from './SupportTools'
+import {UpdateChecker} from './UpdateChecker'
 import Footer from './Footer'
 import {initial,type Data} from './data'
 
@@ -216,6 +217,7 @@ export default function Home() {
         </nav>
       </header>
       <main>
+        <UpdateChecker role="patient" t={t} />
         <div className="emergencystrip">
           <span>
             <b>{t('Emergency?', 'आपात स्थिति?')}</b>{' '}

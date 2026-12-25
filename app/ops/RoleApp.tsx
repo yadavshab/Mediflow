@@ -5,6 +5,7 @@ import {Building2,Languages,LockKeyhole,Moon,ShieldAlert,Sun,Truck} from 'lucide
 import Field from '../Field'
 import Staff from '../Staff'
 import {WhatsAppSupport} from '../SupportTools'
+import {UpdateChecker} from '../UpdateChecker'
 import {KeyDisplay,StaffLogin,staffReq,type Session} from '../StaffAuth'
 import {initial,type Data} from '../data'
 
@@ -271,6 +272,7 @@ export default function RoleApp({
       </header>
 
       <main>
+        <UpdateChecker role={activeTab} t={t} />
         <div className="syncstrip">
           <span className={'livechip ' + (loaded ? 'active' : '')}>
             {loaded ? t('Synced', 'सिंक') : t('Connecting…', 'जुड़ रहा है…')}
