@@ -5,41 +5,512 @@ import {HeartPulse,Stethoscope,CheckCircle,ArrowRight,ArrowLeft,Ambulance} from 
 import {categories,severity,severityHi,matchesSpecialty,hasReportedSpecialty} from './categories'
 import {available,type Data} from './data'
 import {CameraTool,WatchTool,VoiceTool,type T} from './CareTools'
-
-import {NearbyDirectory,useLiveLocation} from './NearbyDirectory'
+import {useLiveLocation} from './NearbyDirectory'
 import {activeBedTypes,activeSpecialityIds,bedLabel,isIntlPhone,specialities,type BedKey} from './inventory'
-import {km,directions,mapPlace,type Place} from './nearby'
-export default function Wizard({d,t,hi,mut,busy}:{d:Data,t:T,hi:boolean,mut:(b:Record<string,unknown>)=>Promise<unknown>,busy:boolean}){
- const [step,S]=useState(0),[cat,C]=useState(-1),[sub,U]=useState(-1),[sev,V]=useState(0),[bed,B]=useState('general'),[oxygen,O]=useState(false),[vent,W]=useState(false),[bank,K]=useState(false),[ambulance,A]=useState(false),[name,P]=useState(''),[blood,G]=useState('—'),[allergy,L]=useState('unknown'),[hospital,H]=useState(-1),[directory,Directory]=useState<Place|null>(null),[consent,X]=useState(false),[phone,Phone]=useState(''),[photoCaptured,Photo]=useState(false),[photoData,PhotoData]=useState(''),[photoSkip,Skip]=useState(false),[verified,Verified]=useState(''),[waConsent,WA]=useState(false);const geo=useLiveLocation(true,true)
- const steps=[t('Medical category','चिकित्सा श्रेणी'),t('Details & resources','विवरण और सुविधाएँ'),t('Patient details','मरीज़ का विवरण'),t('Find a hospital','अस्पताल खोजें'),t('Review & request','समीक्षा और अनुरोध')]
- const ch=categories[cat]
- const registered=d.h.map(h=>available(d,h.i)).filter(h=>h.name)
- const hospitals=registered.filter(h=>h.verification&&h.name&&h.on&&h.fresh&&matchesSpecialty(h.spec,cat)&&(bed!=='icu'||h.beds>0)&&(bed!=='general'||h.general>0)&&(bed==='icu'||bed==='general'||bed==='none'||(h.extraBeds[bed]||0)>0)&&(!oxygen||h.oxygen>0)&&(!vent||h.vent>0)&&(!bank||h.bloodBank)).sort((a,b)=>{const p=geo.pos;if(!p)return 0;const dist=(h:typeof a)=>h.lat===null||h.lng===null?Infinity:km(p,{lat:h.lat,lng:h.lng});return dist(a)-dist(b)})
- const nameValid=name.trim().length>=2&&name.length<=80&&/^[\p{L}\p{M} .'-]+$/u.test(name.trim())
- const normalizedPhone=phone.replace(/[ ()-]/g,'');const phoneValid=(!phone||/^\+?[0-9]{7,15}$/.test(normalizedPhone))&&(!waConsent||isIntlPhone(normalizedPhone));const valid=[cat>=0,sub>=0,nameValid&&phoneValid&&(photoCaptured||photoSkip),!!directory||hospitals.some(h=>h.i===hospital),!!directory||consent&&hospitals.some(h=>h.i===hospital)&&nameValid][step]
- const resources=[bed==='icu'?'ICU':bed==='general'?t('General bed','सामान्य बेड'):bedLabel(bed,hi)||null,oxygen?t('Oxygen','ऑक्सीजन'):null,vent?t('Ventilator','वेंटिलेटर'):null,bank?t('Blood bank','ब्लड बैंक'):null,ambulance?t('Ambulance','एम्बुलेंस'):null].filter(Boolean)
- function applyVoice(text:string){
-  const q=text.toLowerCase()
-  const rules:[RegExp,number][]=[[/cardiac|heart|chest|दिल|हृदय|सीने/,0],[/neuro|stroke|seizure|brain|स्ट्रोक|दौरे/,1],[/trauma|accident|bleed|fracture|चोट|दुर्घटना/,2],[/breath|asthma|lung|respir|सांस|अस्थमा/,3],[/child|pediat|infant|baby|बच्च|शिशु/,4],[/preg|labor|matern|गर्भ|प्रसूति/,5],[/burn|fire|जलन|आग/,6],[/poison|overdose|विष/,7],[/stomach|abdom|गैस्ट्रो|पेट/,8],[/ortho|bone|spine|हड्डी|रीढ़/,9],[/allerg|swelling|एलर्जी/,10],[/dengue|malaria|fever|sepsis|डेंगू|बुखार/,11],[/kidney|renal|urine|गुर्दे/,14],[/snake|bite|dog|सांप|कुत्ता/,15]]
-  const hit=rules.find(([rx])=>rx.test(q))
-  if(hit){C(hit[1]);U(0);H(-1);Directory(null);X(false)}
-  if(/critical|urgent|emergency|अति गंभीर/.test(q))V(3)
-  else if(/severe|गंभीर/.test(q))V(2)
-  else if(/moderate|मध्यम/.test(q))V(1)
- }
- async function submit(){if(!valid||busy||directory)return;await mut({op:'book',i:hospital,name:name.trim(),phone:normalizedPhone||undefined,whatsappConsent:waConsent,bedType:activeBedTypes.some(x=>x[0]===bed)?bed as BedKey:undefined,photoCaptured,photoData:photoData||undefined,blood,allergy,category:cat,sub,severity:sev,icu:bed==='icu',general:bed==='general',oxygen,vent,bank,ambulance,consent:true})}
- return <section className="wizard"><div className="wizardsteps">{steps.map((s,i)=><button type="button" key={i} disabled={i>step} className={i===step?'current':i<step?'done':''} onClick={()=>S(i)}><span>{i<step?'✓':i+1}</span>{s}</button>)}</div>
- <article className="wizardbody"><div className="wizardhead"><div className="demo">{t('STEP','चरण')} {step+1} / 5</div><h2>{steps[step]}</h2></div>
- {step===0&&<><details className="ops"><summary>{t('Find hospitals without filling patient details','मरीज़ फ़ॉर्म के बिना अस्पताल खोजें')}</summary><NearbyDirectory t={t} geo={geo}/></details><p>{t('Choose the reported concern. This is not a diagnosis.','अनुरोध की समस्या चुनें। यह निदान नहीं है।')}</p><div className="categorygrid">{categories.map((c,i)=><button className={cat===i?'selected':''} key={i} onClick={()=>{C(i);U(-1);H(-1);Directory(null);X(false)}}><span className="categoryicon">{i===0?<HeartPulse/>:i===2?<Ambulance/>:<Stethoscope/>}</span><b>{c[hi?1:0]}</b>{cat===i&&<CheckCircle size={19}/>}</button>)}</div><VoiceTool t={t} onTranscript={applyVoice}/></>}
- {step===1&&<><h3>{ch?.[hi?1:0]}</h3><div className="choices">{ch?.[hi?3:2].map((s,i)=><button key={s} className={sub===i?'selected':''} onClick={()=>{U(i);H(-1);Directory(null);X(false)}}>{s}</button>)}</div><h3>{t('Reported severity (not assessed)','बताई गई गंभीरता (मूल्यांकन नहीं)')}</h3><div className="choices">{(hi?severityHi:severity).map((s,i)=><button key={s} className={sev===i?'selected':''} onClick={()=>V(i)}>{s}</button>)}</div><h3>{t('Bed requirements','बेड की जरूरत')}</h3><div className="choices">{[['general',t('General bed','सामान्य बेड')],['icu','ICU'],['none',t('No bed requested','बेड नहीं चाहिए')],...activeBedTypes.map(x=>[x[0],x[hi?2:1]])].map(([v,label])=><button key={v} className={bed===v?'selected':''} onClick={()=>{B(v);H(-1);Directory(null);X(false)}}>{label}</button>)}</div><h3>{t('Additional requirements','अतिरिक्त सुविधाएँ')}</h3><div className="choices">{([[oxygen,O,t('Oxygen cylinder','ऑक्सीजन सिलेंडर')],[vent,W,t('Ventilator','वेंटिलेटर')],[bank,K,t('Blood bank','ब्लड बैंक')],[ambulance,A,t('Ambulance','एम्बुलेंस')]] as [boolean,(v:boolean)=>void,string][]).map(([v,set,label])=><button key={label} className={v?'selected':''} onClick={()=>{set(!v);H(-1);Directory(null);X(false)}}>{v?'✓ ':''}{label}</button>)}</div></>}
- {step===2&&<><div className="toolgrid"><div><CameraTool t={t} onCapture={(x,dataUrl)=>{Photo(x);PhotoData(dataUrl||'');if(x)Skip(false)}}/><label className="consent"><input type="checkbox" checked={photoSkip} onChange={e=>{Skip(e.target.checked);if(e.target.checked){Photo(false);PhotoData('')}}}/>{t('Continue without photo if unavailable or urgent','कैमरा उपलब्ध नहीं या आपात स्थिति में फोटो के बिना आगे बढ़ें')}</label><small>{photoCaptured?t('Photo attached and encrypted for your pass and hospital reception.','फोटो एन्क्रिप्ट होकर पास और अस्पताल रिसेप्शन से जुड़ गई है।'):t('Capture or choose to skip before continuing.','आगे बढ़ने से पहले फोटो लें या छोड़ें।')}</small></div><WatchTool t={t}/></div><p>{t('Patient name is sensitive personal information. It is encrypted in storage and masked in request lists. Use non-real information until the service is approved for clinical use.','मरीज़ का नाम संवेदनशील है। स्टोरेज में एन्क्रिप्ट और सूची में छिपा है। अनुमोदन तक वास्तविक जानकारी न दें।')}</p><div className="formgrid"><label>{t('Patient full name','मरीज़ का पूरा नाम')} <span className="piitag">PII</span><input className="patientinput" value={name} onChange={e=>P(e.target.value)} maxLength={80} placeholder={t('Enter full name','पूरा नाम लिखें')} autoComplete="off" required/></label><label>{t('Patient phone number','मरीज़ का फोन नंबर')} <span className="piitag">PII</span><input type="tel" inputMode="tel" autoComplete="tel" className="patientinput" placeholder="+91 00000 00000" value={phone} maxLength={22} onChange={e=>{Verified('');WA(false);Phone(e.target.value)}}/><small>{t('Optional · browser autofill if saved; SIM number cannot be read.','वैकल्पिक · सहेजा नंबर ऑटोफिल; SIM नंबर नहीं पढ़ा जा सकता।')}</small></label><PhoneVerify phone={normalizedPhone} hi={hi} onVerified={Verified}/><label>{t('Blood group','रक्त समूह')}<select value={blood} onChange={e=>G(e.target.value)}>{['—','A+','A-','B+','B-','AB+','AB-','O+','O-'].map(v=><option key={v}>{v}</option>)}</select></label><label>{t('Allergy','एलर्जी')}<select value={allergy} onChange={e=>L(e.target.value)}><option value="unknown">{t('Unknown','अज्ञात')}</option><option value="none">{t('None','नहीं')}</option><option value="reported">{t('Reported allergy','एलर्जी बताई गई')}</option></select></label></div></>}
- {step===2&&<label className="consent"><input type="checkbox" disabled={!isIntlPhone(normalizedPhone)} checked={waConsent} onChange={e=>WA(e.target.checked)}/>{t('Send completion details to my WhatsApp number (enter international format, e.g. +91…).','मेरे WhatsApp नंबर पर पूर्णता विवरण भेजें (+91 से नंबर लिखें)।')}</label>}
- {step===3&&<><h3>{t('Matching registered hospitals','उपयुक्त पंजीकृत अस्पताल')} ({hospitals.length})</h3><div className="registeredlist">{hospitals.map(h=><div key={h.i}><button className={'hospitalchoice '+(hospital===h.i?'selected':'')} onClick={()=>{Directory(null);H(h.i);X(false)}}><b>{h.name}</b><small>{h.address}</small>{geo.pos&&h.lat!==null&&h.lng!==null&&<small>{km(geo.pos,{lat:h.lat,lng:h.lng}).toFixed(1)} km · {t('straight-line distance','सीधी दूरी')}</small>}<small>{t('Staff update','स्टाफ अपडेट')}: {new Date(h.updated).toLocaleTimeString()}</small><strong>{t('ICU rate','आईसीयू दर')}: {h.rate?'₹'+h.rate.toLocaleString('en-IN')+'/day':t('Not reported','नहीं बताई')} · {t('General rate','सामान्य दर')}: {h.generalRate?'₹'+h.generalRate.toLocaleString('en-IN')+'/day':t('Not reported','नहीं बताई')}</strong><small>{hasReportedSpecialty(h.spec,cat)?t('Reported matching specialty','बताई गई उपयुक्त विशेषज्ञता'):t('General emergency intake; specialist must be confirmed','सामान्य आपात सेवा; विशेषज्ञ की पुष्टि ज़रूरी')}</small><small>{t('Reported specialties','बताए गए विशेषज्ञ')}: {h.spec.filter(j=>activeSpecialityIds.includes(j)).map(j=> (hi?specialities[j]?.[1]:specialities[j]?.[0])).filter(Boolean).join(', ')}</small>{bedLabel(bed,hi)&&<strong>{bedLabel(bed,hi)}: {h.extraBeds[bed]||0}</strong>}<span>ICU {h.beds} · {t('General','सामान्य')} {h.general} · O₂ {h.oxygen} · {t('Blood bank','ब्लड बैंक')} {h.bloodBank?'✓':'—'}</span></button><a className="details" target="_blank" rel="noreferrer" href={'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(h.name+' '+h.address)}>{t('View on Google Maps','Google Maps पर देखें')}</a><a className="details" href={directions(h.name,h.address)} target="_blank" rel="noreferrer">{t('Directions','दिशा')}</a><a href={'https://www.google.com/search?q='+encodeURIComponent(h.name+' '+h.address+' official ICU general bed tariff charges')} target="_blank" rel="noreferrer">{t('Check published tariffs','प्रकाशित दरें देखें')}</a></div>)}{!hospitals.length&&<div className="toolpanel"><h3>{t('No online booking matches','ऑनलाइन बुकिंग का मिलान नहीं मिला')}</h3><p>{t('Find real nearby hospitals below and contact them directly. Availability is not confirmed until the hospital confirms it.','नीचे असली नज़दीकी अस्पताल खोजें और सीधे संपर्क करें। अस्पताल की पुष्टि तक उपलब्धता निश्चित नहीं है।')}</p></div>}</div><p className="caption">{t('Staff-entered availability; confirm directly before travel.','स्टाफ द्वारा दर्ज उपलब्धता; जाने से पहले सीधे पुष्टि करें।')}</p>
- {registered.some(h=>!hospitals.some(x=>x.i===h.i))&&<><h3>{t('Other known facilities — direct contact','अन्य पंजीकृत अस्पताल — सीधे संपर्क')}</h3><div className="registeredlist">{registered.filter(h=>!hospitals.some(x=>x.i===h.i)).map(h=><article key={h.i} className="nearbycard"><h3>{h.name}</h3><p>{h.address}</p><small>{!h.verification?t('Verification pending','सत्यापन लंबित'):!h.on?t('Online intake off','ऑनलाइन प्रवेश बंद'):!h.fresh?t('Wait for a new staff inventory update','स्टाफ की नई जानकारी की प्रतीक्षा'):t('Requested specialty or resources not confirmed','मांगे गए विशेषज्ञ या संसाधन की पुष्टि नहीं')}</small><div className="actions"><a href={directions(h.name,h.address)} target="_blank" rel="noreferrer">{t('Directions','दिशा')}</a>{h.publicPhone&&/^\+?[0-9 ()-]{6,30}$/.test(h.publicPhone)&&<a href={'tel:'+h.publicPhone.replace(/[^+0-9]/g,'')}>{t('Call hospital','अस्पताल को कॉल')}</a>}<a href={mapPlace(h.name,h.address)} target="_blank" rel="noreferrer">{t('View on Maps','Maps पर देखें')}</a><button onClick={()=>{H(-1);X(false);Directory({id:'registered:'+h.i,name:h.name,address:h.address,lat:h.lat??0,lng:h.lng??0,phone:h.publicPhone,source:'Google Maps',url:mapPlace(h.name,h.address)})}}>{t('Select for direct contact','सीधे संपर्क के लिए चुनें')}</button></div></article>)}</div></>}
- {directory&&<div className="directory-selection"><CheckCircle size={20}/> <div><b>{directory.name}</b><p>{t('Selected for direct contact only','केवल सीधे संपर्क के लिए चुना')}</p></div><button onClick={()=>Directory(null)}>{t('Clear','हटाएँ')}</button></div>}
- <NearbyDirectory t={t} geo={geo} selected={directory?.id} pickLabel={t('Select for direct contact','सीधे संपर्क के लिए चुनें')} onPick={a=>{Directory(a);H(-1);X(false)}}/></>}
- {step===4&&directory&&<><div className="toolpanel"><h3>{directory.name}</h3><p>{directory.address||t('Address not provided','पता उपलब्ध नहीं')}</p><p>{t('Contact the hospital to confirm the resources you need. MediFlow has not sent any patient details or admission request. No pass or reservation has been created.','संसाधनों की पुष्टि अस्पताल से करें। MediFlow ने मरीज़ का विवरण या प्रवेश अनुरोध नहीं भेजा है। कोई पास या आरक्षण नहीं बना है।')}</p><div className="actions">{directory.phone&&/^\+?[0-9 ()-]{6,30}$/.test(directory.phone)&&<a href={'tel:'+directory.phone.replace(/[^+0-9]/g,'')}>{t('Call hospital','अस्पताल को कॉल')}</a>}<a className="details" href={directions(directory.name,directory.address||(directory.id.startsWith('registered:')?'':directory.lat+','+directory.lng))} target="_blank" rel="noreferrer">{t('Get directions','दिशा देखें')}</a><a href={directory.url} target="_blank" rel="noreferrer">{t('Hospital listing','अस्पताल सूची')}</a></div></div></>}
- {step===4&&!directory&&<><div className="reviewgrid"><div><small>{steps[0]}</small><h3>{ch?.[hi?1:0]}</h3><p>{ch?.[hi?3:2][sub]}</p></div><div><small>{t('Severity / resources','गंभीरता / सुविधाएँ')}</small><h3>{(hi?severityHi:severity)[sev]}</h3><p>{resources.join(' · ')||t('None','कोई नहीं')}</p></div><div><small>{steps[2]}</small><h3>{name.trim().slice(0,1)}•••• <span className="piitag">PII</span></h3><p>{blood} · {allergy}</p>{phone&&<p>••••{normalizedPhone.slice(-4)} <span className="piitag">PII</span></p>}<p>{photoCaptured?t('Photo taken locally','स्थानीय फोटो ली गई'):t('Photo skipped','फोटो छोड़ दी गई')}</p></div><div><small>{steps[3]}</small><h3>{d.h[hospital]?.name}</h3><p>{d.h[hospital]?.address}</p></div></div><p>{t('Submitting creates a private coordination request. The QR and pass unlock after the hospital accepts it. This is not an emergency dispatch or confirmed admission.','सबमिट करने पर निजी अनुरोध बनेगा। स्वीकृति पर QR मिलेगा। यह आपातकालीन डिस्पैच या भर्ती की पुष्टि नहीं है।')}</p><label className="consent"><input type="checkbox" checked={consent} onChange={e=>X(e.target.checked)}/>{t('I consent to encrypted storage and sharing the masked request with authorized reception staff, who can reveal the contact details when needed.','मैं एन्क्रिप्टेड स्टोरेज और अधिकृत रिसेप्शन को अनुरोध साझा करने की सहमति देता हूँ; जरूरत पर नाम देख सकते हैं।')}</label></>}
- {step===2&&<p className="caption">{t('Next, allow GPS to search nearby hospitals, or enter an area manually. Only approximate location is sent to the directory.','आगे नज़दीकी अस्पतालों की खोज के लिए GPS की अनुमति दें या क्षेत्र लिखें। केवल अनुमानित स्थान भेजा जाता है।')}</p>}
- <div className="wizardfoot"><button disabled={step===0} onClick={()=>S(step-1)}><ArrowLeft size={18}/>{t('Back','पीछे')}</button><button className="primary" disabled={!valid||busy} onClick={()=>{if(step===4){if(directory)window.open(directions(directory.name,directory.address||(directory.id.startsWith('registered:')?'':directory.lat+','+directory.lng)),'_blank','noopener,noreferrer');else void submit()}else{if(step===2&&!geo.pos)geo.start();S(step+1)}}}>{step===4?(directory?t('Open directions','दिशा खोलें'):t('Send request','अनुरोध भेजें')):t('Continue','आगे बढ़ें')}<ArrowRight size={18}/></button></div></article></section>
+import {km} from './nearby'
+
+export default function Wizard({
+  d,
+  t,
+  hi,
+  mut,
+  busy,
+}: {
+  d: Data
+  t: T
+  hi: boolean
+  mut: (b: Record<string, unknown>) => Promise<unknown>
+  busy: boolean
+}) {
+  const [step, S] = useState(0)
+  const [cat, C] = useState(-1)
+  const [sub, U] = useState(-1)
+  const [sev, V] = useState(0)
+  const [bed, B] = useState('general')
+  const [oxygen, O] = useState(false)
+  const [vent, W] = useState(false)
+  const [bank, K] = useState(false)
+  const [ambulance, A] = useState(false)
+  const [name, P] = useState('')
+  const [blood, G] = useState('—')
+  const [allergy, L] = useState('unknown')
+  const [hospital, H] = useState(-1)
+  const [consent, X] = useState(true)
+  const [phone, Phone] = useState('')
+  const [photoCaptured, Photo] = useState(false)
+  const [photoData, PhotoData] = useState('')
+  const [photoSkip, Skip] = useState(false)
+  const [verified, Verified] = useState('')
+  const [waConsent, WA] = useState(false)
+  const geo = useLiveLocation(true, true)
+
+  const steps = [
+    t('Medical category', 'चिकित्सा श्रेणी'),
+    t('Details & resources', 'विवरण और सुविधाएँ'),
+    t('Patient details', 'मरीज़ का विवरण'),
+    t('Select hospital', 'अस्पताल चुनें'),
+    t('Confirm request', 'अनुरोध कन्फर्म करें'),
+  ]
+  const ch = categories[cat]
+  const registered = d.h.map(h => available(d, h.i)).filter(h => h.name && h.verification && h.on && h.fresh)
+  const hospitals = registered
+    .filter(
+      h =>
+        matchesSpecialty(h.spec, cat) &&
+        (bed !== 'icu' || h.beds > 0) &&
+        (bed !== 'general' || h.general > 0) &&
+        (bed === 'icu' || bed === 'general' || bed === 'none' || (h.extraBeds[bed] || 0) > 0) &&
+        (!oxygen || h.oxygen > 0) &&
+        (!vent || h.vent > 0) &&
+        (!bank || h.bloodBank),
+    )
+    .sort((a, b) => {
+      const p = geo.pos
+      if (!p) return 0
+      const dist = (h: typeof a) => (h.lat === null || h.lng === null ? Infinity : km(p, {lat: h.lat, lng: h.lng}))
+      return dist(a) - dist(b)
+    })
+
+  const nameValid = name.trim().length >= 2 && name.length <= 80 && /^[\p{L}\p{M} .'-]+$/u.test(name.trim())
+  const normalizedPhone = phone.replace(/[ ()-]/g, '')
+  const phoneValid =
+    (!phone || /^\+?[0-9]{7,15}$/.test(normalizedPhone)) && (!waConsent || isIntlPhone(normalizedPhone))
+  const valid = [
+    cat >= 0,
+    sub >= 0,
+    nameValid && phoneValid && (photoCaptured || photoSkip),
+    hospitals.some(h => h.i === hospital),
+    consent && hospitals.some(h => h.i === hospital) && nameValid,
+  ][step]
+
+  const resources = [
+    bed === 'icu' ? 'ICU' : bed === 'general' ? t('General bed', 'सामान्य बेड') : bedLabel(bed, hi) || null,
+    oxygen ? t('Oxygen', 'ऑक्सीजन') : null,
+    vent ? t('Ventilator', 'वेंटिलेटर') : null,
+    bank ? t('Blood bank', 'ब्लड बैंक') : null,
+    ambulance ? t('Ambulance', 'एम्बुलेंस') : null,
+  ].filter(Boolean)
+
+  function applyVoice(text: string) {
+    const q = text.toLowerCase()
+    const rules: [RegExp, number][] = [
+      [/cardiac|heart|chest|दिल|हृदय|सीने/, 0],
+      [/neuro|stroke|seizure|brain|स्ट्रोक|दौरे/, 1],
+      [/trauma|accident|bleed|fracture|चोट|दुर्घटना/, 2],
+      [/breath|asthma|lung|respir|सांस|अस्थमा/, 3],
+      [/child|pediat|infant|baby|बच्च|शिशु/, 4],
+      [/preg|labor|matern|गर्भ|प्रसूति/, 5],
+      [/burn|fire|जलन|आग/, 6],
+      [/poison|overdose|विष/, 7],
+      [/stomach|abdom|गैस्ट्रो|पेट/, 8],
+      [/ortho|bone|spine|हड्डी|रीढ़/, 9],
+      [/allerg|swelling|एलर्जी/, 10],
+      [/dengue|malaria|fever|sepsis|डेंगू|बुखार/, 11],
+      [/kidney|renal|urine|गुर्दे/, 14],
+      [/snake|bite|dog|सांप|कुत्ता/, 15],
+    ]
+    const hit = rules.find(([rx]) => rx.test(q))
+    if (hit) {
+      C(hit[1])
+      U(0)
+      H(-1)
+    }
+    if (/critical|urgent|emergency|अति गंभीर/.test(q)) V(3)
+    else if (/severe|गंभीर/.test(q)) V(2)
+    else if (/moderate|मध्यम/.test(q)) V(1)
+  }
+
+  async function submit() {
+    if (!valid || busy) return
+    await mut({
+      op: 'book',
+      i: hospital,
+      name: name.trim(),
+      phone: normalizedPhone || undefined,
+      whatsappConsent: waConsent,
+      bedType: activeBedTypes.some(x => x[0] === bed) ? (bed as BedKey) : undefined,
+      photoCaptured,
+      photoData: photoData || undefined,
+      blood,
+      allergy,
+      category: cat,
+      sub,
+      severity: sev,
+      icu: bed === 'icu',
+      general: bed === 'general',
+      oxygen,
+      vent,
+      bank,
+      ambulance,
+      consent: true,
+    })
+  }
+
+  return (
+    <section className="wizard">
+      <div className="wizardsteps">
+        {steps.map((s, i) => (
+          <button
+            type="button"
+            key={i}
+            disabled={i > step}
+            className={i === step ? 'current' : i < step ? 'done' : ''}
+            onClick={() => S(i)}
+          >
+            <span>{i < step ? '✓' : i + 1}</span>
+            {s}
+          </button>
+        ))}
+      </div>
+      <article className="wizardbody">
+        <div className="wizardhead">
+          <div className="demo">
+            {t('STEP', 'चरण')} {step + 1} / 5
+          </div>
+          <h2>{steps[step]}</h2>
+        </div>
+
+        {step === 0 && (
+          <>
+            <p>{t('Choose the reported concern. This is not a diagnosis.', 'अनुरोध की समस्या चुनें। यह निदान नहीं है।')}</p>
+            <div className="categorygrid">
+              {categories.map((c, i) => (
+                <button
+                  className={cat === i ? 'selected' : ''}
+                  key={i}
+                  onClick={() => {
+                    C(i)
+                    U(-1)
+                    H(-1)
+                  }}
+                >
+                  <span className="categoryicon">
+                    {i === 0 ? <HeartPulse /> : i === 2 ? <Ambulance /> : <Stethoscope />}
+                  </span>
+                  <b>{c[hi ? 1 : 0]}</b>
+                  {cat === i && <CheckCircle size={19} />}
+                </button>
+              ))}
+            </div>
+            <VoiceTool t={t} onTranscript={applyVoice} />
+          </>
+        )}
+
+        {step === 1 && (
+          <>
+            <h3>{ch?.[hi ? 1 : 0]}</h3>
+            <div className="choices">
+              {ch?.[hi ? 3 : 2].map((s, i) => (
+                <button
+                  key={s}
+                  className={sub === i ? 'selected' : ''}
+                  onClick={() => {
+                    U(i)
+                    H(-1)
+                  }}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+            <h3>{t('Reported severity (not assessed)', 'बताई गई गंभीरता (मूल्यांकन नहीं)')}</h3>
+            <div className="choices">
+              {(hi ? severityHi : severity).map((s, i) => (
+                <button key={s} className={sev === i ? 'selected' : ''} onClick={() => V(i)}>
+                  {s}
+                </button>
+              ))}
+            </div>
+            <h3>{t('Bed requirements', 'बेड की जरूरत')}</h3>
+            <div className="choices">
+              {[
+                ['general', t('General bed', 'सामान्य बेड')],
+                ['icu', 'ICU'],
+                ['none', t('No bed requested', 'बेड नहीं चाहिए')],
+                ...activeBedTypes.map(x => [x[0], x[hi ? 2 : 1]]),
+              ].map(([v, label]) => (
+                <button
+                  key={v}
+                  className={bed === v ? 'selected' : ''}
+                  onClick={() => {
+                    B(v)
+                    H(-1)
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <h3>{t('Additional requirements', 'अतिरिक्त सुविधाएँ')}</h3>
+            <div className="choices">
+              {(
+                [
+                  [oxygen, O, t('Oxygen cylinder', 'ऑक्सीजन सिलेंडर')],
+                  [vent, W, t('Ventilator', 'वेंटिलेटर')],
+                  [bank, K, t('Blood bank', 'ब्लड बैंक')],
+                  [ambulance, A, t('Ambulance', 'एम्बुलेंस')],
+                ] as [boolean, (v: boolean) => void, string][]
+              ).map(([v, set, label]) => (
+                <button
+                  key={label}
+                  className={v ? 'selected' : ''}
+                  onClick={() => {
+                    set(!v)
+                    H(-1)
+                  }}
+                >
+                  {v ? '✓ ' : ''}
+                  {label}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+
+        {step === 2 && (
+          <>
+            <div className="toolgrid">
+              <div>
+                <CameraTool
+                  t={t}
+                  onCapture={(x, dataUrl) => {
+                    Photo(x)
+                    PhotoData(dataUrl || '')
+                    if (x) Skip(false)
+                  }}
+                />
+                <label className="consent">
+                  <input
+                    type="checkbox"
+                    checked={photoSkip}
+                    onChange={e => {
+                      Skip(e.target.checked)
+                      if (e.target.checked) {
+                        Photo(false)
+                        PhotoData('')
+                      }
+                    }}
+                  />
+                  {t(
+                    'Continue without photo if unavailable or urgent',
+                    'कैमरा उपलब्ध नहीं या आपात स्थिति में फोटो के बिना आगे बढ़ें',
+                  )}
+                </label>
+                <small>
+                  {photoCaptured
+                    ? t(
+                        'Photo attached and encrypted for your pass and hospital reception.',
+                        'फोटो एन्क्रिप्ट होकर पास और अस्पताल रिसेप्शन से जुड़ गई है।',
+                      )
+                    : t('Capture or choose to skip before continuing.', 'आगे बढ़ने से पहले फोटो लें या छोड़ें।')}
+                </small>
+              </div>
+              <WatchTool t={t} />
+            </div>
+            <p>
+              {t(
+                'Patient name is sensitive personal information. It is encrypted in storage and masked in request lists.',
+                'मरीज़ का नाम संवेदनशील जानकारी है। यह स्टोरेज में एन्क्रिप्टेड और सूची में छिपी रहती है।',
+              )}
+            </p>
+            <div className="formgrid">
+              <label>
+                {t('Patient full name', 'मरीज़ का पूरा नाम')} <span className="piitag">PII</span>
+                <input
+                  className="patientinput"
+                  value={name}
+                  onChange={e => P(e.target.value)}
+                  maxLength={80}
+                  placeholder={t('Enter full name', 'पूरा नाम लिखें')}
+                  autoComplete="off"
+                  required
+                />
+              </label>
+              <label>
+                {t('Patient phone number', 'मरीज़ का फोन नंबर')} <span className="piitag">PII</span>
+                <input
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
+                  className="patientinput"
+                  placeholder="+91 00000 00000"
+                  value={phone}
+                  maxLength={22}
+                  onChange={e => {
+                    Verified('')
+                    WA(false)
+                    Phone(e.target.value)
+                  }}
+                />
+              </label>
+              <PhoneVerify phone={normalizedPhone} hi={hi} onVerified={Verified} />
+              <label>
+                {t('Blood group', 'रक्त समूह')}
+                <select value={blood} onChange={e => G(e.target.value)}>
+                  {['—', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map(v => (
+                    <option key={v}>{v}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                {t('Allergy', 'एलर्जी')}
+                <select value={allergy} onChange={e => L(e.target.value)}>
+                  <option value="unknown">{t('Unknown', 'अज्ञात')}</option>
+                  <option value="none">{t('None', 'नहीं')}</option>
+                  <option value="reported">{t('Reported allergy', 'एलर्जी बताई गई')}</option>
+                </select>
+              </label>
+            </div>
+            <label className="consent">
+              <input
+                type="checkbox"
+                disabled={!isIntlPhone(normalizedPhone)}
+                checked={waConsent}
+                onChange={e => WA(e.target.checked)}
+              />
+              {t(
+                'Send completion details to my WhatsApp number (+91…).',
+                'मेरे WhatsApp नंबर पर पूर्णता विवरण भेजें (+91 से नंबर लिखें)।',
+              )}
+            </label>
+          </>
+        )}
+
+        {step === 3 && (
+          <>
+            <h3>
+              {t('Tap a hospital to select immediately', 'तुरंत चुनने के लिए अस्पताल पर टैप करें')} ({hospitals.length})
+            </h3>
+            <div className="registeredlist">
+              {hospitals.map(h => (
+                <button
+                  type="button"
+                  key={h.i}
+                  className={'hospitalchoice ' + (hospital === h.i ? 'selected' : '')}
+                  onClick={() => {
+                    H(h.i)
+                    S(4)
+                  }}
+                >
+                  <b>{h.name}</b>
+                  <small>{h.address}</small>
+                  {geo.pos && h.lat !== null && h.lng !== null && (
+                    <small>
+                      {km(geo.pos, {lat: h.lat, lng: h.lng}).toFixed(1)} km · {t('distance', 'दूरी')}
+                    </small>
+                  )}
+                  <strong>
+                    {t('ICU rate', 'आईसीयू दर')}:{' '}
+                    {h.rate ? '₹' + h.rate.toLocaleString('en-IN') + '/day' : t('Not reported', 'नहीं बताई')} ·{' '}
+                    {t('General', 'सामान्य')}:{' '}
+                    {h.generalRate
+                      ? '₹' + h.generalRate.toLocaleString('en-IN') + '/day'
+                      : t('Not reported', 'नहीं बताई')}
+                  </strong>
+                  <small>
+                    {hasReportedSpecialty(h.spec, cat)
+                      ? t('Matching specialty available', 'उपयुक्त विशेषज्ञता उपलब्ध')
+                      : t('General emergency intake', 'सामान्य आपात सेवा')}
+                  </small>
+                  <small>
+                    {h.spec
+                      .filter(j => activeSpecialityIds.includes(j))
+                      .map(j => (hi ? specialities[j]?.[1] : specialities[j]?.[0]))
+                      .filter(Boolean)
+                      .slice(0, 4)
+                      .join(', ')}
+                  </small>
+                  {bedLabel(bed, hi) && (
+                    <strong>
+                      {bedLabel(bed, hi)}: {h.extraBeds[bed] || 0}
+                    </strong>
+                  )}
+                  <span>
+                    ICU {h.beds} · {t('General', 'सामान्य')} {h.general} · O₂ {h.oxygen} ·{' '}
+                    {t('Blood bank', 'ब्लड बैंक')} {h.bloodBank ? '✓' : '—'}
+                  </span>
+                </button>
+              ))}
+              {!hospitals.length && (
+                <div className="toolpanel">
+                  <h3>{t('No hospital matches selected filters', 'चुने गए फ़िल्टर से कोई अस्पताल नहीं मिला')}</h3>
+                  <p>
+                    {t(
+                      'Tap Back and adjust bed or equipment requirements to see available hospitals.',
+                      'उपलब्ध अस्पताल देखने के लिए पीछे जाकर बेड या सुविधा बदलें।',
+                    )}
+                  </p>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+
+        {step === 4 && (
+          <>
+            <div className="reviewgrid">
+              <div>
+                <small>{steps[0]}</small>
+                <h3>{ch?.[hi ? 1 : 0]}</h3>
+                <p>{ch?.[hi ? 3 : 2][sub]}</p>
+              </div>
+              <div>
+                <small>{t('Severity / resources', 'गंभीरता / सुविधाएँ')}</small>
+                <h3>{(hi ? severityHi : severity)[sev]}</h3>
+                <p>{resources.join(' · ') || t('None', 'कोई नहीं')}</p>
+              </div>
+              <div>
+                <small>{steps[2]}</small>
+                <h3>
+                  {name.trim().slice(0, 1)}•••• <span className="piitag">PII</span>
+                </h3>
+                <p>
+                  {blood} · {allergy}
+                </p>
+                {phone && (
+                  <p>
+                    ••••{normalizedPhone.slice(-4)} <span className="piitag">PII</span>
+                  </p>
+                )}
+                <p>{photoCaptured ? t('Photo attached', 'फोटो जुड़ी है') : t('Photo skipped', 'फोटो छोड़ी गई')}</p>
+              </div>
+              <div>
+                <small>{steps[3]}</small>
+                <h3>{d.h[hospital]?.name}</h3>
+                <p>{d.h[hospital]?.address}</p>
+              </div>
+            </div>
+            <label className="consent">
+              <input type="checkbox" checked={consent} onChange={e => X(e.target.checked)} />
+              {t(
+                'Confirm sending encrypted request to this hospital.',
+                'इस अस्पताल को एन्क्रिप्टेड अनुरोध भेजने की पुष्टि करें।',
+              )}
+            </label>
+          </>
+        )}
+
+        <div className="wizardfoot">
+          <button type="button" disabled={step === 0} onClick={() => S(step - 1)}>
+            <ArrowLeft size={18} />
+            {t('Back', 'पीछे')}
+          </button>
+          {step !== 3 && (
+            <button
+              type="button"
+              className="primary"
+              disabled={!valid || busy}
+              onClick={() => {
+                if (step === 4) void submit()
+                else S(step + 1)
+              }}
+            >
+              {step === 4 ? t('Confirm & Send Request', 'कन्फर्म करें और अनुरोध भेजें') : t('Continue', 'आगे बढ़ें')}
+              <ArrowRight size={18} />
+            </button>
+          )}
+        </div>
+      </article>
+    </section>
+  )
 }
