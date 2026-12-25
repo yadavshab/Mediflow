@@ -19,7 +19,7 @@ const input=z.discriminatedUnion('op',[
 ])
 const mask=(s:string)=>Array.from(s.trim()).slice(0,1).join('')+'••••'
 function view(d:Data,role:string|null,owner:string|null=null):Data{
- const staff=role!==null, h=d.h.map(x=>role?.startsWith('hospital:')&&role!=='hospital:'+x.i?{...initial().h[x.i]}:role===null?{...x,verification:x.verification?'verified':'',shifts:[],notificationPhone:'',notificationConsent:false}:x)
+ const staff=role!==null, h=d.h.map(x=>role?.startsWith('hospital:')&&role!=='hospital:'+x.i?{...initial().h[x.i]}:role===null?{...x,verification:x.verification.startsWith('DEMO')?'DEMO':x.verification?'verified':'',shifts:[],notificationPhone:'',notificationConsent:false}:x)
  return {h,alert:d.alert,passes:d.passes.filter(p=>role===null?!!owner&&p.ownerId===owner:!role.startsWith('hospital:')||role==='hospital:'+p.i).map(p=>{const {ownerId,name,phone,photoData,qrId,driver,doctor,rx,gps,completionWhatsAppUrl,...rest}=p;return {...rest,...(role===null?{rx}:{}),...(role===null||role==='hospital:'+p.i?{completionWhatsAppUrl}:{}),...(role!=='admin'&&p.status==='accept'?{gps}:{}),...(p.status==='accept'||p.status==='complete'?{qrId}:{}),phoneMasked:phone?'••••'+phone.slice(-4):undefined,alias:mask(name||'Patient'),...(staff&&role==='admin'?{blood:'—',allergy:'masked',category:undefined,sub:undefined,severity:undefined}: {})}}),log:role==='admin'?d.log:[]}
 }
 async function run(req:Request){try{
