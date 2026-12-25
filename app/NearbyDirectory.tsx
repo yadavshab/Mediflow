@@ -3,12 +3,12 @@ import {useEffect,useRef,useState} from 'react'
 import {MapPin,LocateFixed,RefreshCw,ExternalLink,Navigation,Phone,Building2} from 'lucide-react'
 import {directions,km,mapsSearch,type Geo,type Place} from './nearby'
 import type {T} from './CareTools'
-export function useLiveLocation(enabled=true){
+export function useLiveLocation(enabled=true,autoPrompt=false){
  const [pos,P]=useState<Geo|null>(null),[status,S]=useState(''),[active,A]=useState(false)
  const watch=useRef<number|null>(null)
  function stop(){if(watch.current!==null){navigator.geolocation.clearWatch(watch.current);watch.current=null}P(null);A(false);S('');try{localStorage.removeItem('mf-location-consent')}catch{}}
  function start(){if(!navigator.geolocation){S('Location is unavailable in this browser.');return}if(watch.current!==null)return;A(true);S('Waiting for location permission…');watch.current=navigator.geolocation.watchPosition(x=>{P({lat:x.coords.latitude,lng:x.coords.longitude,accuracy:x.coords.accuracy,at:x.timestamp});S('');try{localStorage.setItem('mf-location-consent','yes')}catch{}},e=>{if(e.code===1){stop();S('Location permission denied. Search by area or retry in browser settings.')}else{stop();S('Location unavailable. Search by area or retry GPS.')}},{enableHighAccuracy:true,timeout:15000,maximumAge:10000})}
- useEffect(()=>{if(!enabled){if(watch.current!==null){navigator.geolocation.clearWatch(watch.current);watch.current=null}return}let live=true;try{if(localStorage.getItem('mf-location-consent')==='yes'&&navigator.permissions)navigator.permissions.query({name:'geolocation'}).then(p=>{if(live&&p.state==='granted')start()}).catch(()=>{})}catch{};return()=>{live=false;if(watch.current!==null){navigator.geolocation.clearWatch(watch.current);watch.current=null}}},[enabled])
+ useEffect(()=>{if(!enabled){if(watch.current!==null){navigator.geolocation.clearWatch(watch.current);watch.current=null}return}let live=true;try{if(autoPrompt){if(navigator.permissions){navigator.permissions.query({name:'geolocation'}).then(p=>{if(live&&p.state!=='denied')start()}).catch(()=>{if(live)start()})}else queueMicrotask(()=>{if(live)start()})}else if(localStorage.getItem('mf-location-consent')==='yes'&&navigator.permissions)navigator.permissions.query({name:'geolocation'}).then(p=>{if(live&&p.state==='granted')start()}).catch(()=>{})}catch{};return()=>{live=false;if(watch.current!==null){navigator.geolocation.clearWatch(watch.current);watch.current=null}}},[enabled,autoPrompt])
  return {pos:enabled?pos:null,status:enabled?status:'',active:enabled?active:false,start,stop}
 }
 export type LocationState=ReturnType<typeof useLiveLocation>

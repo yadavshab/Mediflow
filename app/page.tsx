@@ -4,7 +4,7 @@ import {HeartPulse,Phone,Languages,Moon,Sun,Ticket,ShieldCheck} from 'lucide-rea
 import Scene from './Scene'
 import Wizard from './Wizard'
 import {PassView} from './PassView'
-import {Help} from './CareTools'
+import {WhatsAppSupport} from './SupportTools'
 import Footer from './Footer'
 import {initial,type Data} from './data'
 
@@ -129,8 +129,8 @@ export default function Home() {
         },
         body: JSON.stringify({op: 'reveal', code}),
       })
-      const x = (await r.json()) as {name?: string; phone?: string}
-      if (r.ok) return {name: x.name, phone: x.phone}
+      const x = (await r.json()) as {name?: string; phone?: string; photoData?: string}
+      if (r.ok) return {name: x.name, phone: x.phone, photoData: x.photoData}
     } catch {
       /* ignore */
     }
@@ -142,7 +142,7 @@ export default function Home() {
       T(localStorage.theme === 'dark')
       void load()
     })
-    const k = setInterval(() => void load(), 5000)
+    const k = setInterval(() => void load(), 2000)
     const focus = () => {
       if (!document.hidden) void load()
     }
@@ -324,7 +324,7 @@ export default function Home() {
           </section>
         )}
       </main>
-      <Help t={t} />
+      <WhatsAppSupport role="patient" d={d} t={t} lastError={notice} />
       {notice && (
         <div className="toast" role="status">
           {notice}

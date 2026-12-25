@@ -49,3 +49,36 @@ dialog{width:min(94vw,490px);max-height:90dvh;border:none;background:var(--paper
 .analytics-bars{margin-top:16px;display:grid;gap:10px}.bar-row{display:grid;gap:4px;font-size:.86rem}.bar-track{height:8px;background:var(--bg);border-radius:8px;overflow:hidden;border:1px solid var(--line)}.bar-fill{height:100%;background:var(--accent);border-radius:8px}
 .triage-critical{background:#9c211b!important;color:#fff!important}.triage-critical:before{background:#fff!important}.triage-severe{background:var(--gold)!important;color:var(--warm)!important}.triage-severe:before{background:#c78d40!important}
 @media(max-width:820px){.footgrid{grid-template-columns:1fr 1fr}}@media(max-width:520px){.footgrid{grid-template-columns:1fr}}
+
+/* Mobile-first premium app layout & crisp borders */
+html,body{overflow-x:hidden}
+header{position:sticky;top:0;z-index:15;padding-top:env(safe-area-inset-top);border-bottom:1.5px solid var(--line);box-shadow:0 4px 18px #1026210f}
+nav,main{width:min(1080px,100%);padding-inline:16px}
+main{padding-bottom:calc(88px + env(safe-area-inset-bottom))}
+article,.toolpanel,.authcard,.passcard,.nearbycard,.live-directory{border:1.5px solid var(--line);box-shadow:0 6px 20px #076a590f}
+button,a,.patientinput,select,textarea{min-height:44px}
+.tools button{border:1.5px solid var(--line);border-radius:12px;padding:8px 12px;min-height:40px;width:auto}
+.pass-photo{display:block;width:88px;height:88px;object-fit:cover;border-radius:14px;border:2px solid var(--accent);margin-bottom:10px;box-shadow:0 4px 12px #076a5926;background:var(--bg)}
+.supportbar{width:min(1080px,100%);margin:0 auto;padding:0 16px 28px}
+.supportbar .ops{background:var(--paper);border:1.5px solid var(--line);border-radius:16px;padding:4px 16px 14px;box-shadow:0 6px 20px #076a590d}
+.supportbar summary{display:flex;align-items:center;gap:8px;border:none}
+.savedgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:8px}
+.savedgrid>div{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px}
+.savedgrid p{margin:6px 0;font-size:.86rem}
+.issuelist{display:grid;gap:6px;margin-top:8px;max-height:220px;overflow:auto}
+.issuelist .line{border-bottom:1px solid var(--line);padding:6px 0;font-size:.83rem;flex-wrap:wrap}
+.helpfloat{bottom:calc(16px + env(safe-area-inset-bottom));right:16px}
+.helpfloat button.wa{background:#127749;color:#fff;border:1.5px solid #0d5b37;border-radius:999px;padding:11px 16px;box-shadow:0 8px 24px #0e3b2a45}
+@media(max-width:640px){
+  nav{min-height:62px;padding-block:8px;gap:8px}
+  .brand{font-size:1.22rem}
+  .tools{gap:6px}
+  .tools button{padding:7px 10px;font-size:.82rem}
+  .savedgrid{grid-template-columns:1fr}
+  .authwrap{padding:18px 0;min-height:auto}
+  .authcard{padding:20px;border-radius:20px}
+  .authcard h1{font-size:1.85rem}
+  .staff{padding:18px 0}
+  .staff h1{font-size:1.65rem}
+  article{padding:16px;border-radius:16px}
+}

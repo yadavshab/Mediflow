@@ -4,6 +4,7 @@ import {useEffect,useRef,useState} from 'react'
 import {Building2,Languages,LockKeyhole,Moon,ShieldAlert,Sun,Truck} from 'lucide-react'
 import Field from '../Field'
 import Staff from '../Staff'
+import {WhatsAppSupport} from '../SupportTools'
 import {KeyDisplay,StaffLogin,staffReq,type Session} from '../StaffAuth'
 import {initial,type Data} from '../data'
 
@@ -167,8 +168,8 @@ export default function RoleApp({
         },
         body: JSON.stringify({op: 'reveal', code}),
       })
-      const x = (await r.json()) as {name?: string; phone?: string}
-      if (r.ok && (!s || sref.current?.token === s.token)) return {name: x.name, phone: x.phone}
+      const x = (await r.json()) as {name?: string; phone?: string; photoData?: string}
+      if (r.ok && (!s || sref.current?.token === s.token)) return {name: x.name, phone: x.phone, photoData: x.photoData}
     } catch {
       /* ignore */
     }
@@ -183,7 +184,7 @@ export default function RoleApp({
       void load()
     }
     const timer = setTimeout(init, 0)
-    const k = setInterval(() => void load(), 5000)
+    const k = setInterval(() => void load(), 2000)
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {})
     return () => {
       active = false
@@ -322,6 +323,7 @@ export default function RoleApp({
           />
         )}
       </main>
+      <WhatsAppSupport role={activeTab} d={sd || d} t={t} lastError={notice} />
       {notice && (
         <div className="toast" role="status">
           {notice}

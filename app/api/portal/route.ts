@@ -13,7 +13,7 @@ const countObject=(keys:readonly string[])=>z.record(z.number().int().min(0).max
 const extraBedSchema=z.enum(activeBedTypes.map(x=>x[0]) as [typeof activeBedTypes[number][0],...typeof activeBedTypes[number][0][]])
 const input=z.discriminatedUnion('op',[
  ...operations,
- z.object({op:z.literal('book'),i:idx,name:z.string().trim().min(2).max(80).regex(/^[\p{L}\p{M} .'-]+$/u),phone:z.string().regex(/^\+?[0-9]{7,15}$/).optional(),photoCaptured:z.boolean().optional(),whatsappConsent:z.boolean().optional(),bedType:extraBedSchema.optional(),blood:z.enum(['—','A+','A-','B+','B-','AB+','AB-','O+','O-']),allergy:z.enum(['unknown','none','reported']),category:z.number().int().min(0).max(15),sub:z.number().int().min(0).max(2),severity:z.number().int().min(0).max(3),icu:z.boolean(),general:z.boolean(),vent:z.boolean(),oxygen:z.boolean(),bank:z.boolean(),ambulance:z.boolean(),consent:z.literal(true)}),
+ z.object({op:z.literal('book'),i:idx,name:z.string().trim().min(2).max(80).regex(/^[\p{L}\p{M} .'-]+$/u),phone:z.string().regex(/^\+?[0-9]{7,15}$/).optional(),photoCaptured:z.boolean().optional(),photoData:z.string().regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]{100,60000}$/).optional(),whatsappConsent:z.boolean().optional(),bedType:extraBedSchema.optional(),blood:z.enum(['—','A+','A-','B+','B-','AB+','AB-','O+','O-']),allergy:z.enum(['unknown','none','reported']),category:z.number().int().min(0).max(15),sub:z.number().int().min(0).max(2),severity:z.number().int().min(0).max(3),icu:z.boolean(),general:z.boolean(),vent:z.boolean(),oxygen:z.boolean(),bank:z.boolean(),ambulance:z.boolean(),consent:z.literal(true)}),
  z.object({op:z.literal('update'),i:idx,name:z.string().trim().min(2).max(100),address:z.string().trim().min(2).max(200),lat:z.number().min(-90).max(90).nullable().optional(),lng:z.number().min(-180).max(180).nullable().optional(),publicPhone:z.string().max(40).regex(/^[+0-9 ()-]*$/).optional(),beds:qty,general:qty,oxygen:qty,bloodBank:z.boolean(),vent:qty,rate:z.number().int().min(0).max(999999),generalRate:z.number().int().min(0).max(999999).optional(),extraBeds:countObject(activeBedTypes.map(x=>x[0])).optional(),equipment:countObject(equipmentTypes.map(x=>x[0])).optional(),facilityServices:z.array(z.enum(facilities.map(x=>x[0]) as [typeof facilities[number][0],...typeof facilities[number][0][]])).max(facilities.length).optional(),specialistCounts:countObject(activeSpecialityIds.map(String)).optional(),notificationPhone:z.string().regex(/^\+[1-9][0-9]{7,14}$/).or(z.literal('')).optional(),notificationConsent:z.boolean().optional(),on:z.boolean(),spec:z.array(z.number().int().min(0).max(specialities.length-1)).max(activeSpecialityIds.length).refine(ids=>ids.every(i=>activeSpecialityIds.includes(i)))}),
  z.object({op:z.literal('decision'),code:z.string().max(15),status:z.enum(['accept','cancel','complete']),i:idx,confirmed:z.boolean().optional()}),
  z.object({op:z.literal('alert')}),
@@ -23,7 +23,7 @@ const input=z.discriminatedUnion('op',[
 const mask=(s:string)=>Array.from(s.trim()).slice(0,1).join('')+'••••'
 function view(d:Data,role:string|null):Data{
  const staff=role!==null, h=d.h.map(x=>role?.startsWith('hospital:')&&role!=='hospital:'+x.i?{...initial().h[x.i]}:role===null?{...x,verification:x.verification?'verified':'',shifts:[],notificationPhone:'',notificationConsent:false}:x)
- return {h,alert:d.alert,passes:d.passes.filter(p=>!role?.startsWith('hospital:')||role==='hospital:'+p.i).map(p=>{const {name,phone,qrId,driver,doctor,rx,gps,completionWhatsAppUrl,...rest}=p;return {...rest,...(role===null?{rx}:{}),...(role===null||role==='hospital:'+p.i?{completionWhatsAppUrl}:{}),...(role!=='admin'&&p.status==='accept'?{gps}:{}),...(p.status==='accept'||p.status==='complete'?{qrId}:{}),phoneMasked:phone?'••••'+phone.slice(-4):undefined,alias:mask(name||'Patient'),...(staff&&role==='admin'?{blood:'—',allergy:'masked',category:undefined,sub:undefined,severity:undefined}: {})}}),log:role==='admin'?d.log:[]}
+ return {h,alert:d.alert,passes:d.passes.filter(p=>!role?.startsWith('hospital:')||role==='hospital:'+p.i).map(p=>{const {name,phone,photoData,qrId,driver,doctor,rx,gps,completionWhatsAppUrl,...rest}=p;return {...rest,...(role===null?{rx}:{}),...(role===null||role==='hospital:'+p.i?{completionWhatsAppUrl}:{}),...(role!=='admin'&&p.status==='accept'?{gps}:{}),...(p.status==='accept'||p.status==='complete'?{qrId}:{}),phoneMasked:phone?'••••'+phone.slice(-4):undefined,alias:mask(name||'Patient'),...(staff&&role==='admin'?{blood:'—',allergy:'masked',category:undefined,sub:undefined,severity:undefined}: {})}}),log:role==='admin'?d.log:[]}
 }
 async function run(req:Request){try{
  const user=await identity();if(!user)return noStore({},401)
@@ -34,7 +34,7 @@ async function run(req:Request){try{
  if(req.method==='POST'&&appScope==='hospital'&&(!role||!role.startsWith('hospital:')))return noStore({error:'Hospital authentication required.'},403)
  if(req.method==='POST'&&appScope==='admin'&&role!=='admin')return noStore({error:'Admin authentication required.'},403)
  const id='mf3-data:'+user, r=await row(id,await seal(initial(),id));const d=normalize(await unseal<Data>(r.value,id)),now=Date.now()
- if(d.h.every(x=>!x.name)){d.h=initial().h;await write(id,r.version,await seal(d,id))}
+ if(d.h.every(x=>!x.name)||d.h[0]?.name==='Metro Heart & Trauma Centre'){d.h=initial().h;await write(id,r.version,await seal(d,id))}
  if(req.method==='GET')return noStore(view(d,role))
  if(!validWrite(req))return noStore({},403)
  let job:ReturnType<typeof prepareNotice>;
@@ -49,7 +49,7 @@ async function run(req:Request){try{
  if(!p||role==='admin'||role!==null&&role!=='hospital:'+p.i)return noStore({},403)
  if(role!==null&&(!(p.status==='accept'||p.status==='pending'&&p.until>now||p.status==='complete')))return noStore({},403)
  d.log=[{at:now,i:p.i,action:'PII reveal '+(role?'hospital':'patient')},...d.log].slice(0,150)
- return await write(id,r.version,await seal(d,id))?noStore({name:p.name,phone:p.phone}):noStore({error:'Concurrent change. Try again.'},409)
+ return await write(id,r.version,await seal(d,id))?noStore({name:p.name,phone:p.phone,photoData:p.photoData}):noStore({error:'Concurrent change. Try again.'},409)
  }else if(a.op==='update'){
  if(role!=='admin'&&role!=='hospital:'+a.i)return noStore({},403)
  if(role==='admin'){while(d.h.length<=a.i)d.h.push(emptyHospital(d.h.length))}
