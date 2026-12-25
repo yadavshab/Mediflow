@@ -4,7 +4,7 @@ import {useState} from 'react'
 import {HeartPulse,Stethoscope,CheckCircle,ArrowRight,ArrowLeft,Ambulance} from 'lucide-react'
 import {categories,severity,severityHi,matchesSpecialty,hasReportedSpecialty} from './categories'
 import {available,type Data} from './data'
-import {CameraTool,WatchTool,VoiceTool,type T} from './CareTools'
+import {CameraTool,WatchTool,VoiceTool,speakText,type T} from './CareTools'
 import {useLiveLocation} from './NearbyDirectory'
 import {activeBedTypes,activeSpecialityIds,bedLabel,isIntlPhone,specialities,type BedKey} from './inventory'
 import {km} from './nearby'
@@ -94,30 +94,50 @@ export default function Wizard({
   function applyVoice(text: string) {
     const q = text.toLowerCase()
     const rules: [RegExp, number][] = [
-      [/cardiac|heart|chest|दिल|हृदय|सीने/, 0],
-      [/neuro|stroke|seizure|brain|स्ट्रोक|दौरे/, 1],
-      [/trauma|accident|bleed|fracture|चोट|दुर्घटना/, 2],
-      [/breath|asthma|lung|respir|सांस|अस्थमा/, 3],
-      [/child|pediat|infant|baby|बच्च|शिशु/, 4],
-      [/preg|labor|matern|गर्भ|प्रसूति/, 5],
-      [/burn|fire|जलन|आग/, 6],
-      [/poison|overdose|विष/, 7],
-      [/stomach|abdom|गैस्ट्रो|पेट/, 8],
-      [/ortho|bone|spine|हड्डी|रीढ़/, 9],
-      [/allerg|swelling|एलर्जी/, 10],
-      [/dengue|malaria|fever|sepsis|डेंगू|बुखार/, 11],
-      [/kidney|renal|urine|गुर्दे/, 14],
-      [/snake|bite|dog|सांप|कुत्ता/, 15],
+      [/cardiac|heart|chest|angina|attack|दिल|हृदय|सीने|छाती/, 0],
+      [/neuro|stroke|seizure|brain|paralysis|unconscious|स्ट्रोक|दौरे|दिमाग|लकवा|बेहोश/, 1],
+      [/trauma|accident|bleed|fracture|injury|head|चोट|दुर्घटना|एक्सीडेंट|खून|हड्डी टूटी/, 2],
+      [/breath|asthma|lung|respir|suffocat|सांस|दमा|अस्थमा|फेफड़े/, 3],
+      [/child|pediat|infant|baby|newborn|बच्च|शिशु|नवजात/, 4],
+      [/preg|labor|matern|delivery|गर्भ|प्रसूति|डिलीवरी/, 5],
+      [/burn|fire|scald|acid|जलन|आग|जला/, 6],
+      [/poison|overdose|toxin|जहर|विष|दवा ज्यादा/, 7],
+      [/stomach|abdom|vomit|gastro|गैस्ट्रो|पेट|उल्टी/, 8],
+      [/ortho|bone|spine|joint|हड्डी|रीढ़|जोड़/, 9],
+      [/allerg|swelling|rash|anaphyl|एलर्जी|सूजन/, 10],
+      [/dengue|malaria|fever|sepsis|infection|डेंगू|मलेरिया|बुखार|संक्रमण/, 11],
+      [/kidney|renal|urine|dialysis|गुर्दे|किडनी|पेशाब/, 14],
+      [/snake|bite|dog|rabies|सांप|कुत्ता|काटा/, 15],
     ]
     const hit = rules.find(([rx]) => rx.test(q))
+    let matchedCat = cat
     if (hit) {
+      matchedCat = hit[1]
       C(hit[1])
       U(0)
       H(-1)
     }
-    if (/critical|urgent|emergency|अति गंभीर/.test(q)) V(3)
-    else if (/severe|गंभीर/.test(q)) V(2)
-    else if (/moderate|मध्यम/.test(q)) V(1)
+    let matchedSev = sev
+    if (/critical|urgent|emergency|serious|अति गंभीर|तुरंत|इमरजेंसी/.test(q)) {
+      matchedSev = 3
+      V(3)
+    } else if (/severe|high|गंभीर|ज्यादा/.test(q)) {
+      matchedSev = 2
+      V(2)
+    } else if (/moderate|medium|मध्यम/.test(q)) {
+      matchedSev = 1
+      V(1)
+    }
+    if (/\bicu\b|आईसीयू|आई सी यू/.test(q)) B('icu')
+    else if (/general|सामान्य/.test(q)) B('general')
+    if (/oxygen|o2|ऑक्सीजन/.test(q)) O(true)
+    if (/vent|ventilator|वेंटिलेटर/.test(q)) W(true)
+    if (/blood|ब्लड|रक्त/.test(q)) K(true)
+    if (/ambulance|एम्बुलेंस/.test(q)) A(true)
+    if (hit) {
+      const label = `${categories[matchedCat]?.[hi ? 1 : 0]} · ${(hi ? severityHi : severity)[matchedSev]}`
+      speakText(label)
+    }
   }
 
   async function submit() {
@@ -192,7 +212,15 @@ export default function Wizard({
                 </button>
               ))}
             </div>
-            <VoiceTool t={t} onTranscript={applyVoice} />
+            <VoiceTool
+              t={t}
+              onTranscript={applyVoice}
+              matchedLabel={
+                cat >= 0
+                  ? `${t('Selected', 'चयनित')}: ${categories[cat]?.[hi ? 1 : 0]} · ${(hi ? severityHi : severity)[sev]}`
+                  : undefined
+              }
+            />
           </>
         )}
 

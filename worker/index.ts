@@ -6,7 +6,7 @@ const SECURITY_HEADERS: Record<string, string> = {
   "X-Frame-Options": "DENY",
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
-  "Permissions-Policy": "camera=(), microphone=(), geolocation=(self), payment=(), usb=()",
+  "Permissions-Policy": "camera=(self), microphone=(self), geolocation=(self), payment=(), usb=()",
   "Strict-Transport-Security": "max-age=31536000; includeSubDomains; preload",
 };
 

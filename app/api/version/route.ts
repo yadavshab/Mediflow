@@ -2,7 +2,7 @@ import {noStore} from '../../server/security'
 
 declare const __MEDIFLOW_BUILD__: string | undefined
 
-export const LIVE_APK_VERSION = '1.0.4'
+export const LIVE_APK_VERSION = '1.0.5'
 
 const APK_URLS = {
   patient: 'https://github.com/yadavshab/Mediflow/releases/download/apps-latest/MediFlow-Patient-debug.apk',
