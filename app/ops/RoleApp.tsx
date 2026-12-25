@@ -49,7 +49,10 @@ export default function RoleApp({
     const s = sref.current
     const rev = ++epoch.current
     try {
-      const r = await fetch('/api/portal', {cache: 'no-store'})
+      const r = await fetch('/api/portal', {
+        cache: 'no-store',
+        headers: {'x-mediflow-app': activeTab},
+      })
       if (r.ok) {
         const x = (await r.json()) as Data
         if (!lock.current && rev === epoch.current) {
@@ -61,7 +64,7 @@ export default function RoleApp({
       if (s) {
         const sr = await fetch('/api/portal', {
           cache: 'no-store',
-          headers: {Authorization: `Bearer ${s.token}`},
+          headers: {Authorization: `Bearer ${s.token}`, 'x-mediflow-app': activeTab},
         })
         if (sr.status === 401 || sr.status === 403) {
           if (sref.current?.token === s.token) clearStaff()
@@ -127,6 +130,7 @@ export default function RoleApp({
         headers: {
           'Content-Type': 'application/json',
           'x-mediflow': '1',
+          'x-mediflow-app': activeTab,
           ...(s ? {Authorization: `Bearer ${s.token}`} : {}),
         },
         body: JSON.stringify(body),
@@ -159,6 +163,7 @@ export default function RoleApp({
         headers: {
           'Content-Type': 'application/json',
           'x-mediflow': '1',
+          'x-mediflow-app': activeTab,
           ...(s ? {Authorization: `Bearer ${s.token}`} : {}),
         },
         body: JSON.stringify({op: 'reveal', code}),

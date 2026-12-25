@@ -42,6 +42,6 @@ export function PassView({p,d,t,hi,staff,mut,reveal}:{p:Pass,d:Data,t:T,hi:boole
  <div className="actions noprint">{active&&(staff?actions[p.status]||[]:['cancel']).map(s=><button className={s==='cancel'?'':'primary'} key={s} onClick={()=>{if(s==='accept'&&!confirm(t('Confirm that the hospital can provide the relevant care and all requested resources before accepting.','स्वीकार करने से पहले अस्पताल की उपयुक्त देखभाल और संसाधनों की पुष्टि करें।')))return;mut({op:'decision',i:p.i,code:p.code,status:s,confirmed:s==='accept'})}}>{labels[s]}</button>)}
  {reveal&&(staff||issued)&&<button onClick={openDetails} disabled={loading}>{activeDetails?t('Hide private details','निजी विवरण छिपाएं'):t('View full patient details','पूरा मरीज़ विवरण देखें')}</button>}
  {!staff&&issued&&<><button onClick={()=>print(false)}><Printer size={18}/>{t('Print masked pass','छिपे विवरण वाला पास प्रिंट')}</button>{activeDetails&&<button className="primary" onClick={()=>print(true)}><Printer size={18}/>{t('Print full patient pass','पूरा मरीज़ पास प्रिंट')}</button>}<button onClick={downloadSlip}><Download size={18}/>{t('Download slip','स्लिप डाउनलोड')}</button></>}
- {!staff&&<><TeleTool t={t}/>{!active&&<button onClick={()=>{if(confirm(t('Permanently remove this request?','अनुरोध स्थायी रूप से हटाएं?')))mut({op:'delete',code:p.code})}}>{t('Delete request','अनुरोध हटाएं')}</button>}</>}</div>
+ {!staff&&<TeleTool t={t}/>}</div>
  {revealError&&<p role="alert">{revealError}</p>}</article>
 }

@@ -21,8 +21,6 @@ export default function Footer({t,onNavigate}:{t:T;onNavigate:(page:number)=>voi
      <ul>
       <li><button type="button" onClick={()=>onNavigate(0)}>{t('Smart admission','स्मार्ट प्रवेश')}</button></li>
       <li><button type="button" onClick={()=>onNavigate(1)}>{t('My requests','मेरे अनुरोध')}</button></li>
-      <li><button type="button" onClick={()=>onNavigate(2)}>{t('Hospital access','अस्पताल प्रवेश')}</button></li>
-      <li><button type="button" onClick={()=>onNavigate(3)}>{t('Admin access','एडमिन प्रवेश')}</button></li>
      </ul>
     </div>
     <div>

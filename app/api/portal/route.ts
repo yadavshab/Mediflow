@@ -1,4 +1,6 @@
+import {env as workerEnv} from 'cloudflare:workers'
 import {operations,operate} from '../../server/operations'
+const env=workerEnv as typeof workerEnv & {MEDIFLOW_ALLOW_PATIENT_DELETE?:string}
 import {phoneVerified} from '../../server/otp'
 import {initial,emptyHospital,available,normalize,type Data,type Pass} from '../../data'
 import {matchesSpecialty,hasReportedSpecialty} from '../../categories'
@@ -27,6 +29,10 @@ async function run(req:Request){try{
  const user=await identity();if(!user)return noStore({},401)
  if(!await rate(user+':'+req.method,req.method==='GET'?120:30))return noStore({error:'Rate limit reached. Retry in one minute.'},429,{'Retry-After':'60'})
  const token=req.headers.has('authorization'),role=await roleFor(user,req);if(token&&!role)return noStore({error:'Staff session expired.'},401)
+ const appScope=req.headers.get('x-mediflow-app')
+ if(appScope==='patient'&&role!==null)return noStore({error:'Cross-app access denied.'},403)
+ if(req.method==='POST'&&appScope==='hospital'&&(!role||!role.startsWith('hospital:')))return noStore({error:'Hospital authentication required.'},403)
+ if(req.method==='POST'&&appScope==='admin'&&role!=='admin')return noStore({error:'Admin authentication required.'},403)
  const id='mf3-data:'+user, r=await row(id,await seal(initial(),id));const d=normalize(await unseal<Data>(r.value,id)),now=Date.now()
  if(d.h.every(x=>!x.name)){d.h=initial().h;await write(id,r.version,await seal(d,id))}
  if(req.method==='GET')return noStore(view(d,role))
@@ -51,7 +57,7 @@ async function run(req:Request){try{
  if(role!=='admin'&&(!d.h[a.i].name||d.h[a.i].name!==a.name||d.h[a.i].address!==a.address||(a.lat!==undefined&&a.lat!==d.h[a.i].lat)||(a.lng!==undefined&&a.lng!==d.h[a.i].lng)||(a.publicPhone!==undefined&&a.publicPhone!==d.h[a.i].publicPhone)||(a.notificationPhone!==undefined&&a.notificationPhone!==d.h[a.i].notificationPhone)||(a.notificationConsent!==undefined&&a.notificationConsent!==d.h[a.i].notificationConsent)))return noStore({},403)
  if(a.notificationConsent&&!a.notificationPhone&&!d.h[a.i].notificationPhone)return noStore({error:'Notification requires a confirmed international number.'},400);if(d.h[a.i].name!==a.name||d.h[a.i].address!==a.address)d.h[a.i].verification='';const {op,...fields}=a;d.h[a.i]={...d.h[a.i],...fields,extraBeds:{...d.h[a.i].extraBeds,...fields.extraBeds},specialistCounts:{...d.h[a.i].specialistCounts,...fields.specialistCounts},updated:now}
  }else if(a.op==='alert'){if(role!=='admin')return noStore({},403);d.alert=!d.alert}
- else if(a.op==='delete'){if(role!==null)return noStore({},403);const p=d.passes.find(x=>x.code===a.code);if(!p||p.status==='accept'||p.status==='pending'&&p.until>now)return noStore({},409);d.passes=d.passes.filter(x=>x.code!==a.code)}
+ else if(a.op==='delete'){if(env.MEDIFLOW_ALLOW_PATIENT_DELETE!=='true')return noStore({error:'Data deletion is disabled by administrator.'},403);if(role!==null)return noStore({},403);const p=d.passes.find(x=>x.code===a.code);if(!p||p.status==='accept'||p.status==='pending'&&p.until>now)return noStore({},409);d.passes=d.passes.filter(x=>x.code!==a.code)}
  else if(a.op==='decision'){
  if(role!=='admin'&&role!=='hospital:'+a.i&&!(role===null&&a.status==='cancel'))return noStore({},403)
  const p=d.passes.find(p=>p.i===a.i&&p.code===a.code&&(p.status==='accept'||p.status==='pending'&&p.until>now))
