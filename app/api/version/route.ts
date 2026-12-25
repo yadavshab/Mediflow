@@ -1,7 +1,8 @@
 import {noStore} from '../../server/security'
 
-export const LIVE_BUILD_VERSION = '2026.12.25.3'
-export const LIVE_APK_VERSION = '1.0.3'
+declare const __MEDIFLOW_BUILD__: string | undefined
+
+export const LIVE_APK_VERSION = '1.0.4'
 
 const APK_URLS = {
   patient: 'https://github.com/yadavshab/Mediflow/releases/download/apps-latest/MediFlow-Patient-debug.apk',
@@ -13,8 +14,9 @@ export function GET(req: Request) {
   const role = new URL(req.url).searchParams.get('role')
   const apkUrl =
     role === 'hospital' || role === 'admin' || role === 'patient' ? APK_URLS[role] : APK_URLS.patient
+  const liveVersion = typeof __MEDIFLOW_BUILD__ !== 'undefined' ? __MEDIFLOW_BUILD__ : 'dev'
   return noStore({
-    version: LIVE_BUILD_VERSION,
+    version: liveVersion,
     apkVersion: LIVE_APK_VERSION,
     apkUrl,
     checkedAt: Date.now(),

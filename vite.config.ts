@@ -42,8 +42,12 @@ export default defineConfig(async ({ command }) => {
 
   // Wrangler snapshots its log path while the Cloudflare plugin is imported.
   const { cloudflare } = await import("@cloudflare/vite-plugin");
+  const buildVersion = new Date().toISOString().replace(/[-:TZ.]/g, "").slice(0, 14);
 
   return {
+    define: {
+      __MEDIFLOW_BUILD__: JSON.stringify(buildVersion),
+    },
     server: {
       ...(managedLinux
         ? { host: "0.0.0.0", allowedHosts: ["terminal.local"] }

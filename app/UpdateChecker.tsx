@@ -3,7 +3,9 @@ import {useEffect,useState} from 'react'
 import {RefreshCw} from 'lucide-react'
 import type {T} from './CareTools'
 
-const CLIENT_BUILD_VERSION = '2026.12.25.3'
+declare const __MEDIFLOW_BUILD__: string | undefined
+
+const CLIENT_BUILD_VERSION = typeof __MEDIFLOW_BUILD__ !== 'undefined' ? __MEDIFLOW_BUILD__ : 'dev'
 
 export function UpdateChecker({
   role,

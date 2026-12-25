@@ -15,6 +15,9 @@ function withSecurityHeaders(response: Response): Response {
   for (const [key, value] of Object.entries(SECURITY_HEADERS)) {
     if (!headers.has(key)) headers.set(key, value);
   }
+  if (!headers.has("Cache-Control") && headers.get("content-type")?.includes("text/html")) {
+    headers.set("Cache-Control", "no-cache, must-revalidate");
+  }
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
