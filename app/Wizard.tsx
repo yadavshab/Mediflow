@@ -136,6 +136,43 @@ export default function Wizard({
     })
   }
 
+  async function quickSos() {
+    if (busy || !nameValid || !phoneValid) return
+    const targetCat = cat >= 0 ? cat : 0
+    const targetSub = sub >= 0 ? sub : 0
+    const best = rankHospitalsForCase(d, {
+      cat: targetCat,
+      sub: targetSub,
+      sev: 3,
+      bed: 'icu',
+      oxygen: true,
+      pos: geo.pos,
+    })[0] || rankHospitalsForCase(d, {cat: targetCat, sev: 3, bed: 'general', pos: geo.pos})[0]
+    if (!best) return
+    await mut({
+      op: 'book',
+      i: best.hospital.i,
+      name: name.trim(),
+      phone: normalizedPhone || undefined,
+      photoCaptured: false,
+      blood,
+      allergy,
+      category: targetCat,
+      sub: targetSub,
+      severity: 3,
+      icu: best.hospital.beds > 0,
+      general: best.hospital.beds <= 0,
+      oxygen: best.hospital.oxygen > 0,
+      vent: false,
+      bank: false,
+      ambulance: true,
+      autoSwitch: true,
+      slaMs: 120000,
+      aiScore: best.score,
+      consent: true,
+    })
+  }
+
   return (
     <section className="wizard">
       <div className="wizardsteps">
@@ -162,7 +199,70 @@ export default function Wizard({
 
         {step === 0 && (
           <>
-            <p>{t('Choose the reported concern. This is not a diagnosis.', 'अनुरोध की समस्या चुनें। यह निदान नहीं है।')}</p>
+            <div className="sosbox">
+              <div className="line">
+                <b>{t('1-Tap Emergency SOS (Skip Steps)', '1-टैप आपातकालीन SOS (तुरंत भेजें)')}</b>
+                <span className="tag warn">{t('2-min auto-failover', '2 मिनट ऑटो-फ़ॉरवर्ड')}</span>
+              </div>
+              <small>
+                {t(
+                  'Pick an emergency, enter patient name, and dispatch directly to the #1 AI-matched hospital.',
+                  'समस्या चुनें, नाम लिखें और सीधे #1 AI अस्पताल को तुरंत अनुरोध भेजें।',
+                )}
+              </small>
+              <div className="choices">
+                {[
+                  [0, 1, t('Heart / Chest', 'हृदय / सीने में दर्द')],
+                  [2, 0, t('Accident / Bleeding', 'दुर्घटना / रक्तस्राव')],
+                  [1, 0, t('Stroke / Unconscious', 'स्ट्रोक / बेहोशी')],
+                  [3, 1, t('Breathing Distress', 'सांस की तकलीफ')],
+                  [4, 2, t('Child Emergency', 'बाल आपात स्थिति')],
+                ].map(([cIdx, sIdx, label]) => (
+                  <button
+                    type="button"
+                    key={String(cIdx)}
+                    className={cat === Number(cIdx) ? 'selected' : ''}
+                    onClick={() => {
+                      C(Number(cIdx))
+                      U(Number(sIdx))
+                      V(3)
+                      B('icu')
+                      O(true)
+                      H(-1)
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="formgrid" style={{margin: '6px 0'}}>
+                <input
+                  className="patientinput"
+                  value={name}
+                  onChange={e => P(e.target.value)}
+                  maxLength={80}
+                  placeholder={t('Patient name (required for SOS)', 'मरीज़ का नाम (SOS के लिए ज़रूरी)')}
+                />
+                <input
+                  type="tel"
+                  inputMode="tel"
+                  className="patientinput"
+                  value={phone}
+                  maxLength={22}
+                  onChange={e => Phone(e.target.value)}
+                  placeholder={t('Phone optional (+91…)', 'फ़ोन वैकल्पिक (+91…)')}
+                />
+                <button
+                  type="button"
+                  className="call"
+                  disabled={busy || !nameValid || !phoneValid}
+                  onClick={() => void quickSos()}
+                >
+                  {t('Send SOS to #1 AI Hospital', '#1 AI अस्पताल को SOS भेजें')} <ArrowRight size={17} />
+                </button>
+              </div>
+            </div>
+            <p>{t('Or step through full details below. This is not a diagnosis.', 'या नीचे पूरा विवरण चुनें। यह निदान नहीं है।')}</p>
             <div className="categorygrid">
               {categories.map((c, i) => (
                 <button

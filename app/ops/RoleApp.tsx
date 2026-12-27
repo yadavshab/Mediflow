@@ -8,6 +8,7 @@ import {WhatsAppSupport} from '../SupportTools'
 import {UpdateChecker} from '../UpdateChecker'
 import {KeyDisplay,StaffLogin,staffReq,type Session} from '../StaffAuth'
 import {initial,type Data} from '../data'
+import {bindAudioUnlock,playAlertTone} from '../alerts'
 
 export type RoleTab = 'hospital' | 'admin' | 'driver'
 
@@ -30,12 +31,14 @@ export default function RoleApp({
   const lock = useRef(false)
   const sref = useRef<Session | null>(null)
   const epoch = useRef(0)
+  const knownStaffPasses = useRef<Set<string> | null>(null)
   const t = (e: string, h: string) => (hi ? h : e)
 
   const activeTab = fixedRole ?? tab
 
   function clearStaff() {
     sref.current = null
+    knownStaffPasses.current = null
     setSession(null)
     setSd(null)
   }
@@ -73,7 +76,25 @@ export default function RoleApp({
         }
         if (sr.ok && sref.current?.token === s.token && !lock.current && rev === epoch.current) {
           const sx = (await sr.json()) as Data
-          if (rev === epoch.current) setSd(sx)
+          if (rev === epoch.current) {
+            if (knownStaffPasses.current) {
+              const incoming = sx.passes.filter(
+                p => p.status === 'pending' && !knownStaffPasses.current?.has(p.code),
+              )
+              if (incoming.length > 0) {
+                playAlertTone(incoming.some(p => p.severity === 3) ? 'critical' : 'incoming')
+                setNoticeError(false)
+                setNotice(
+                  t(
+                    `${incoming.length} new incoming request (${incoming[0].code})`,
+                    `${incoming.length} नया अनुरोध प्राप्त हुआ (${incoming[0].code})`,
+                  ),
+                )
+              }
+            }
+            knownStaffPasses.current = new Set(sx.passes.map(p => p.code))
+            setSd(sx)
+          }
         }
       }
     } catch {
@@ -184,6 +205,7 @@ export default function RoleApp({
 
   useEffect(() => {
     let active = true
+    const unbindAudio = bindAudioUnlock()
     const init = () => {
       if (!active) return
       setHi(localStorage.lang === 'hi')
@@ -194,6 +216,7 @@ export default function RoleApp({
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {})
     return () => {
       active = false
+      unbindAudio()
       clearTimeout(timer)
       clearInterval(k)
     }

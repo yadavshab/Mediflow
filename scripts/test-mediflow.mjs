@@ -161,4 +161,16 @@ const autoEsc=await call(portal,{op:'escalate',code:p1.code,auto:true})
 assert.equal(autoEsc.status,200)
 const p2=autoEsc.body.passes[0]
 assert.equal(p2.escalatedFrom,p1.code);assert.equal(p2.triedHospitals.length,3);assert(!p2.triedHospitals.slice(0,2).includes(p2.i))
-console.log('PASS: AI disease triage ranking, manual/timeout auto-escalation, and tried-hospital deduplication')
+const referRes=await call(portal,{op:'decision',i:p2.i,code:p2.code,status:'refer'},eAdmin)
+assert.equal(referRes.status,200)
+const p3=referRes.body.passes[0]
+assert.equal(p3.escalatedFrom,p2.code);assert.equal(p3.triedHospitals.length,4);assert.equal(referRes.body.passes[1].escalatedTo,p3.code)
+assert.equal((await call(portal,{op:'autoswitch',code:p3.code,enabled:true})).status,200)
+const dRow2=sql.prepare('SELECT state FROM demos WHERE id=?').get('mf3-data:escalate-owner')
+const dDec2=await security.unseal(JSON.parse(dRow2.state),'mf3-data:escalate-owner')
+dDec2.passes[0].respondBy=Date.now()-1000
+sql.prepare('UPDATE demos SET state=? WHERE id=?').run(JSON.stringify(await security.seal(dDec2,'mf3-data:escalate-owner')),'mf3-data:escalate-owner')
+const swept=await call(portal,undefined,eAdmin)
+assert.equal(swept.status,200)
+assert.equal(swept.body.passes[0].escalatedFrom,p3.code)
+console.log('PASS: AI disease triage ranking, manual/timeout auto-escalation, refer-next, background GET sweep, and tried-hospital deduplication')

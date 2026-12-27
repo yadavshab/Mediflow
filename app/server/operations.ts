@@ -18,6 +18,55 @@ export const operations=[
  z.object({op:z.literal('family'),code,phone:z.string().regex(/^\+[1-9]\d{7,14}$/),consent:z.literal(true)}),
  z.object({op:z.literal('dispatch'),code,kind:z.enum(['driver','doctor','stop'])}),
 ] as const
+export function forwardPassToNext(
+ d:Data,
+ p:Pass,
+ now:number,
+ opts:{nextI?:number;pos?:{lat:number;lng:number}|null;timedOut?:boolean}={}
+):{next?:Pass;job?:ReturnType<typeof prepareNotice>;exhausted?:boolean}{
+ if(p.status!=='pending'||p.until<=now||d.passes.length>=500)return {}
+ const sla=p.slaMs??DEFAULT_RESPONSE_SLA_MS
+ const tried=Array.from(new Set([...(p.triedHospitals??[p.i]),p.i]))
+ const ranked=rankHospitalsForCase(d,{
+  cat:p.category??-1,
+  sub:p.sub,
+  sev:p.severity,
+  bed:p.icu?'icu':p.general?'general':p.bedType||'none',
+  oxygen:p.oxygen,
+  vent:p.vent,
+  bank:p.bank,
+  ambulance:p.ambulance,
+  pos:opts.pos??null,
+  exclude:tried,
+ })
+ const target=opts.nextI!==undefined?ranked.find(r=>r.hospital.i===opts.nextI):ranked[0]
+ if(!target){
+  if(opts.timedOut){p.status='cancel';p.timedOut=true;delete p.driver;delete p.doctor;delete p.gps;return {exhausted:true}}
+  return {}
+ }
+ let nextCode='MF-'+crypto.randomUUID().slice(0,4).toUpperCase()
+ while(d.passes.some(x=>x.code===nextCode))nextCode='MF-'+crypto.randomUUID().slice(0,4).toUpperCase()
+ p.status='cancel';p.timedOut=true;p.escalatedTo=nextCode;delete p.driver;delete p.doctor;delete p.gps
+ const next:Pass={ownerId:p.ownerId,verifiedPhone:p.verifiedPhone,code:nextCode,alias:p.alias,name:p.name,phone:p.phone,photoCaptured:p.photoCaptured,photoData:p.photoData,category:p.category,sub:p.sub,severity:p.severity,icu:p.icu,general:p.general,bedType:p.bedType,oxygen:p.oxygen,vent:p.vent,bank:p.bank,ambulance:p.ambulance,blood:p.blood,allergy:p.allergy,whatsappConsent:p.whatsappConsent,abhaId:p.abhaId,coverage:p.coverage,escalatedFrom:p.code,i:target.hospital.i,created:now,until:now+600000,respondBy:now+sla,slaMs:sla,autoSwitch:p.autoSwitch??true,triedHospitals:[...tried,target.hospital.i],aiScore:target.score,status:'pending'}
+ d.passes.unshift(next)
+ return {next,job:prepareNotice(next,'hospitalNotice',target.hospital.notificationPhone,target.hospital.notificationConsent)}
+}
+
+export function advanceTimedOutPasses(d:Data,now:number){
+ const jobs:NonNullable<ReturnType<typeof prepareNotice>>[]=[]
+ let changed=false
+ const overdue=d.passes.filter(p=>p.status==='pending'&&p.autoSwitch!==false&&p.until>now&&now>=(p.respondBy??((p.created??now)+(p.slaMs??DEFAULT_RESPONSE_SLA_MS))))
+ for(const p of overdue){
+  const res=forwardPassToNext(d,p,now,{timedOut:true})
+  if(res.next||res.exhausted){
+   changed=true
+   d.log=[{at:now,i:res.next?res.next.i:p.i,action:res.next?'auto_escalate':'sla_exhausted'},...d.log].slice(0,150)
+   if(res.job)jobs.push(res.job)
+  }
+ }
+ return {changed,jobs}
+}
+
 export async function operate(d:Data,a:z.infer<typeof operations[number]>,role:string|null,owner?:string|null){
  const admin=role==='admin', now=Date.now()
  if(a.op==='verify'){if(!admin||!d.h[a.i].name)return false;d.h[a.i].verification=a.reference;return {}}
@@ -39,17 +88,10 @@ export async function operate(d:Data,a:z.infer<typeof operations[number]>,role:s
  const sla=p.slaMs??DEFAULT_RESPONSE_SLA_MS
  const deadline=p.respondBy??((p.created??now)+sla)
  if(a.auto&&now<deadline)return false
- const tried=Array.from(new Set([...(p.triedHospitals??[p.i]),p.i]))
- const ranked=rankHospitalsForCase(d,{cat:p.category??-1,sub:p.sub,sev:p.severity,bed:p.icu?'icu':p.general?'general':p.bedType||'none',oxygen:p.oxygen,vent:p.vent,bank:p.bank,ambulance:p.ambulance,pos:a.lat!==undefined&&a.lng!==undefined?{lat:a.lat,lng:a.lng}:null,exclude:tried})
- const target=a.i!==undefined?ranked.find(r=>r.hospital.i===a.i):ranked[0]
- if(!target){
-  if(a.auto){p.status='cancel';p.timedOut=true;delete p.driver;delete p.doctor;delete p.gps;return {}}
-  return false
- }
- let nextCode='MF-'+crypto.randomUUID().slice(0,4).toUpperCase();while(d.passes.some(x=>x.code===nextCode))nextCode='MF-'+crypto.randomUUID().slice(0,4).toUpperCase()
- p.status='cancel';p.timedOut=true;p.escalatedTo=nextCode;delete p.driver;delete p.doctor;delete p.gps
- const next:Pass={ownerId:p.ownerId,verifiedPhone:p.verifiedPhone,code:nextCode,alias:p.alias,name:p.name,phone:p.phone,photoCaptured:p.photoCaptured,photoData:p.photoData,category:p.category,sub:p.sub,severity:p.severity,icu:p.icu,general:p.general,bedType:p.bedType,oxygen:p.oxygen,vent:p.vent,bank:p.bank,ambulance:p.ambulance,blood:p.blood,allergy:p.allergy,whatsappConsent:p.whatsappConsent,abhaId:p.abhaId,coverage:p.coverage,escalatedFrom:p.code,i:target.hospital.i,created:now,until:now+600000,respondBy:now+sla,slaMs:sla,autoSwitch:p.autoSwitch??true,triedHospitals:[...tried,target.hospital.i],aiScore:target.score,status:'pending'}
- d.passes.unshift(next);return {job:prepareNotice(next,'hospitalNotice',target.hospital.notificationPhone,target.hospital.notificationConsent)}
+ const pos=a.lat!==undefined&&a.lng!==undefined?{lat:a.lat,lng:a.lng}:null
+ const res=forwardPassToNext(d,p,now,{nextI:a.i,pos,timedOut:!!a.auto})
+ if(!res.next&&!res.exhausted)return false
+ return {job:res.job}
  }
  if(a.op==='family'){
  if(role||!owner||p.ownerId!==owner||p.familyNotice&&p.familyNotice.state!=='not_configured')return false

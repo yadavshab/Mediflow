@@ -1,4 +1,4 @@
-import {operations,operate} from '../../server/operations'
+import {operations,operate,forwardPassToNext,advanceTimedOutPasses} from '../../server/operations'
 import {phoneVerified} from '../../server/otp'
 import {initial,emptyHospital,available,normalize,type Data,type Pass} from '../../data'
 import {matchesSpecialty,hasReportedSpecialty} from '../../categories'
@@ -14,7 +14,7 @@ const input=z.discriminatedUnion('op',[
  ...operations,
  z.object({op:z.literal('book'),i:idx,name:z.string().trim().min(2).max(80).regex(/^[\p{L}\p{M} .'-]+$/u),phone:z.string().regex(/^\+?[0-9]{7,15}$/).optional(),photoCaptured:z.boolean().optional(),photoData:z.string().regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]{100,60000}$/).optional(),whatsappConsent:z.boolean().optional(),bedType:extraBedSchema.optional(),blood:z.enum(['—','A+','A-','B+','B-','AB+','AB-','O+','O-']),allergy:z.enum(['unknown','none','reported']),category:z.number().int().min(0).max(15),sub:z.number().int().min(0).max(2),severity:z.number().int().min(0).max(3),icu:z.boolean(),general:z.boolean(),vent:z.boolean(),oxygen:z.boolean(),bank:z.boolean(),ambulance:z.boolean(),autoSwitch:z.boolean().optional(),slaMs:z.number().int().min(MIN_RESPONSE_SLA_MS).max(MAX_RESPONSE_SLA_MS).optional(),aiScore:z.number().int().min(0).max(100).optional(),consent:z.literal(true)}),
  z.object({op:z.literal('update'),i:idx,name:z.string().trim().min(2).max(100),address:z.string().trim().min(2).max(200),lat:z.number().min(-90).max(90).nullable().optional(),lng:z.number().min(-180).max(180).nullable().optional(),publicPhone:z.string().max(40).regex(/^[+0-9 ()-]*$/).optional(),beds:qty,general:qty,oxygen:qty,bloodBank:z.boolean(),vent:qty,rate:z.number().int().min(0).max(999999),generalRate:z.number().int().min(0).max(999999).optional(),extraBeds:countObject(activeBedTypes.map(x=>x[0])).optional(),equipment:countObject(equipmentTypes.map(x=>x[0])).optional(),facilityServices:z.array(z.enum(facilities.map(x=>x[0]) as [typeof facilities[number][0],...typeof facilities[number][0][]])).max(facilities.length).optional(),specialistCounts:countObject(activeSpecialityIds.map(String)).optional(),notificationPhone:z.string().regex(/^\+[1-9][0-9]{7,14}$/).or(z.literal('')).optional(),notificationConsent:z.boolean().optional(),on:z.boolean(),spec:z.array(z.number().int().min(0).max(specialities.length-1)).max(activeSpecialityIds.length).refine(ids=>ids.every(i=>activeSpecialityIds.includes(i)))}),
- z.object({op:z.literal('decision'),code:z.string().max(15),status:z.enum(['accept','cancel','complete']),i:idx,confirmed:z.boolean().optional()}),
+ z.object({op:z.literal('decision'),code:z.string().max(15),status:z.enum(['accept','cancel','complete','refer']),i:idx,confirmed:z.boolean().optional()}),
  z.object({op:z.literal('alert')}),
  z.object({op:z.literal('reveal'),code:z.string().max(15)})
 ])
@@ -35,7 +35,14 @@ async function run(req:Request){try{
  if(d.h.every(x=>!x.name)||d.h[0]?.name==='Metro Heart & Trauma Centre'){d.h=initial().h;await write(id,r.version,await seal(d,id))}
  let owner=role===null?await patientOwner(req):null,setCookieHeader:Record<string,string>={}
  if(role===null&&!owner){const issued=await issuePatientCookie(req);owner=issued.pid;setCookieHeader={'Set-Cookie':issued.cookie}}
- if(req.method==='GET')return noStore(view(d,role,owner),200,setCookieHeader)
+ if(req.method==='GET'){
+  const sweep=advanceTimedOutPasses(d,now)
+  if(sweep.changed&&await write(id,r.version,await seal(d,id))){
+   for(const sJob of sweep.jobs){try{await dispatchNotice(id,sJob)}catch{/* ignore */}}
+   if(sweep.jobs.length){try{const latest=await row(id,await seal(initial(),id));return noStore(view(normalize(await unseal<Data>(latest.value,id)),role,owner),200,setCookieHeader)}catch{/* fall back to committed d */}}
+  }
+  return noStore(view(d,role,owner),200,setCookieHeader)
+ }
  if(!validWrite(req))return noStore({},403)
  let job:ReturnType<typeof prepareNotice>;
  let a: z.infer<typeof input>;try{a=input.parse(await readJSON(req))}catch{return noStore({error:'Invalid input.'},400)}
@@ -62,15 +69,21 @@ async function run(req:Request){try{
  const p=d.passes.find(p=>p.i===a.i&&p.code===a.code&&(p.status==='accept'||p.status==='pending'&&p.until>now))
  if(!p)return noStore({},409)
  if(role===null&&(!owner||p.ownerId!==owner))return noStore({},403)
- const allowed:Record<string,string[]>={pending:['accept','cancel'],accept:['cancel','complete']}
+ const allowed:Record<string,string[]>={pending:['accept','cancel','refer'],accept:['cancel','complete']}
  if(!allowed[p.status]?.includes(a.status))return noStore({},409)
- if(a.status==='accept'){
- const h=available({...d,passes:d.passes.filter(x=>x.code!==p.code)},p.i)
- if(!h.verification||!h.on||!h.fresh||p.category!==undefined&&!matchesSpecialty(h.spec,p.category)||p.icu&&!h.beds||p.general&&!h.general||p.bedType&&(!activeBedKeys.includes(p.bedType)||!h.extraBeds[p.bedType])||p.vent&&!h.vent||p.oxygen&&!h.oxygen||p.bank&&!h.bloodBank)return noStore({error:'Availability changed. Confirm current facility inventory before accepting.'},409)
- if(p.category!==undefined&&!hasReportedSpecialty(h.spec,p.category)&&a.confirmed!==true)return noStore({error:'Confirm appropriate specialist care and requested resources before accepting emergency intake.'},409)
- if(p.transferFrom){const origin=d.passes.find(x=>x.code===p.transferFrom);if(origin?.status!=='accept')return noStore({error:'Original request no longer active.'},409);origin.status='complete';origin.completedAt=now;delete origin.driver;delete origin.doctor;delete origin.gps}p.acceptedAt=now;p.qrId=crypto.randomUUID();job=prepareNotice(p,'patientAcceptNotice',p.phone,p.whatsappConsent===true)
- }else if(a.status==='complete'){p.completedAt=now;if(p.phone&&isIntlPhone(p.phone)){whatsappUrl=whatsappCompletionUrl(p.phone,p,d.h[p.i].name,d.h[p.i].address);p.completionWhatsAppUrl=whatsappUrl;job=prepareNotice(p,'patientCompleteNotice',p.phone,true,decodeURIComponent(whatsappUrl.split('text=')[1]||''))}else{job=prepareNotice(p,'patientCompleteNotice',p.phone,p.whatsappConsent===true)}}
- p.status=a.status;if(a.status!=='accept'){delete p.driver;delete p.doctor;delete p.gps}
+ if(a.status==='refer'){
+  const res=forwardPassToNext(d,p,now,{timedOut:false})
+  if(!res.next)return noStore({error:'No alternative matching hospital currently available.'},409)
+  job=res.job
+ }else{
+  if(a.status==='accept'){
+   const h=available({...d,passes:d.passes.filter(x=>x.code!==p.code)},p.i)
+   if(!h.verification||!h.on||!h.fresh||p.category!==undefined&&!matchesSpecialty(h.spec,p.category)||p.icu&&!h.beds||p.general&&!h.general||p.bedType&&(!activeBedKeys.includes(p.bedType)||!h.extraBeds[p.bedType])||p.vent&&!h.vent||p.oxygen&&!h.oxygen||p.bank&&!h.bloodBank)return noStore({error:'Availability changed. Confirm current facility inventory before accepting.'},409)
+   if(p.category!==undefined&&!hasReportedSpecialty(h.spec,p.category)&&a.confirmed!==true)return noStore({error:'Confirm appropriate specialist care and requested resources before accepting emergency intake.'},409)
+   if(p.transferFrom){const origin=d.passes.find(x=>x.code===p.transferFrom);if(origin?.status!=='accept')return noStore({error:'Original request no longer active.'},409);origin.status='complete';origin.completedAt=now;delete origin.driver;delete origin.doctor;delete origin.gps}p.acceptedAt=now;p.qrId=crypto.randomUUID();job=prepareNotice(p,'patientAcceptNotice',p.phone,p.whatsappConsent===true)
+  }else if(a.status==='complete'){p.completedAt=now;if(p.phone&&isIntlPhone(p.phone)){whatsappUrl=whatsappCompletionUrl(p.phone,p,d.h[p.i].name,d.h[p.i].address);p.completionWhatsAppUrl=whatsappUrl;job=prepareNotice(p,'patientCompleteNotice',p.phone,true,decodeURIComponent(whatsappUrl.split('text=')[1]||''))}else{job=prepareNotice(p,'patientCompleteNotice',p.phone,p.whatsappConsent===true)}}
+  p.status=a.status;if(a.status!=='accept'){delete p.driver;delete p.doctor;delete p.gps}
+ }
  }else{const result=await operate(d,a,role,owner);if(!result)return noStore({error:'Check permissions, status and current availability.'},409);job=result.job;issuedKey=result.key}
  d.log=[{at:now,i:'i'in a&&typeof a.i==='number'?a.i:-1,action:a.op==='decision'?a.status:a.op},...d.log].slice(0,150)
  if(!await write(id,r.version,await seal(d,id)))return noStore({error:'Concurrent update. Try again.'},409);if(issuedKey)return noStore({...view(d,role,owner),issuedKey},200,setCookieHeader);if(job){try{await dispatchNotice(id,job);const latest=await row(id,await seal(initial(),id));return noStore({...view(normalize(await unseal<Data>(latest.value,id)),role,owner),...(whatsappUrl?{whatsappUrl}:{})},200,setCookieHeader)}catch{/* Booking committed; notification failure must not invite a duplicate booking. */}}return noStore({...view(d,role,owner),...(whatsappUrl?{whatsappUrl}:{})},200,setCookieHeader)

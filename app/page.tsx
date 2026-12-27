@@ -9,6 +9,7 @@ import {UpdateChecker} from './UpdateChecker'
 import Footer from './Footer'
 import {initial,type Data} from './data'
 import {DEFAULT_RESPONSE_SLA_MS} from './triage'
+import {bindAudioUnlock,playAlertTone} from './alerts'
 
 const nowMs = () => Date.now()
 
@@ -36,6 +37,7 @@ export default function Home() {
       const escalated = x.passes.find(p => p.escalatedFrom && !known.current?.[p.code])
       if (change) {
         NE(false)
+        playAlertTone('accepted')
         N(
           t(
             'Your request was ' + (change.status === 'accept' ? 'accepted' : 'completed') + '. Your pass is ready.',
@@ -44,6 +46,7 @@ export default function Home() {
         )
       } else if (escalated) {
         NE(false)
+        playAlertTone('escalated')
         N(
           t(
             'Auto-forwarded to next AI best match: ' + (x.h[escalated.i]?.name || 'Hospital'),
@@ -154,6 +157,7 @@ export default function Home() {
   }
 
   useEffect(() => {
+    const unbindAudio = bindAudioUnlock()
     queueMicrotask(() => {
       H(localStorage.lang === 'hi')
       void load()
@@ -170,6 +174,7 @@ export default function Home() {
     }
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {})
     return () => {
+      unbindAudio()
       clearInterval(k)
       document.removeEventListener('visibilitychange', focus)
       window.removeEventListener('online', focus)
