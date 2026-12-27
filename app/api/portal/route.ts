@@ -1,8 +1,8 @@
-import {operations,operate,forwardPassToNext,advanceTimedOutPasses} from '../../server/operations'
+import {operations,operate,forwardPassToNext,advanceTimedOutPasses,cancelParallelSiblings} from '../../server/operations'
 import {phoneVerified} from '../../server/otp'
 import {initial,emptyHospital,available,normalize,type Data,type Pass} from '../../data'
 import {matchesSpecialty,hasReportedSpecialty} from '../../categories'
-import {DEFAULT_RESPONSE_SLA_MS,MAX_RESPONSE_SLA_MS,MIN_RESPONSE_SLA_MS} from '../../triage'
+import {DEFAULT_RESPONSE_SLA_MS,MAX_RESPONSE_SLA_MS,MIN_RESPONSE_SLA_MS,rankHospitalsForCase} from '../../triage'
 import {identity,noStore,validWrite,readJSON,row,write,seal,unseal,roleFor,rate,patientOwner,issuePatientCookie} from '../../server/security'
 import {z} from 'zod'
 import {activeBedTypes,activeBedKeys,activeSpecialityIds,equipmentTypes,facilities,specialities,isIntlPhone} from '../../inventory'
@@ -12,7 +12,7 @@ const countObject=(keys:readonly string[])=>z.record(z.number().int().min(0).max
 const extraBedSchema=z.enum(activeBedTypes.map(x=>x[0]) as [typeof activeBedTypes[number][0],...typeof activeBedTypes[number][0][]])
 const input=z.discriminatedUnion('op',[
  ...operations,
- z.object({op:z.literal('book'),i:idx,name:z.string().trim().min(2).max(80).regex(/^[\p{L}\p{M} .'-]+$/u),phone:z.string().regex(/^\+?[0-9]{7,15}$/).optional(),photoCaptured:z.boolean().optional(),photoData:z.string().regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]{100,60000}$/).optional(),whatsappConsent:z.boolean().optional(),bedType:extraBedSchema.optional(),blood:z.enum(['—','A+','A-','B+','B-','AB+','AB-','O+','O-']),allergy:z.enum(['unknown','none','reported']),category:z.number().int().min(0).max(15),sub:z.number().int().min(0).max(2),severity:z.number().int().min(0).max(3),icu:z.boolean(),general:z.boolean(),vent:z.boolean(),oxygen:z.boolean(),bank:z.boolean(),ambulance:z.boolean(),autoSwitch:z.boolean().optional(),slaMs:z.number().int().min(MIN_RESPONSE_SLA_MS).max(MAX_RESPONSE_SLA_MS).optional(),aiScore:z.number().int().min(0).max(100).optional(),consent:z.literal(true)}),
+ z.object({op:z.literal('book'),i:idx,name:z.string().trim().min(2).max(80).regex(/^[\p{L}\p{M} .'-]+$/u),phone:z.string().regex(/^\+?[0-9]{7,15}$/).optional(),photoCaptured:z.boolean().optional(),photoData:z.string().regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]{100,60000}$/).optional(),whatsappConsent:z.boolean().optional(),bedType:extraBedSchema.optional(),blood:z.enum(['—','A+','A-','B+','B-','AB+','AB-','O+','O-']),allergy:z.enum(['unknown','none','reported']),category:z.number().int().min(0).max(15),sub:z.number().int().min(0).max(2),severity:z.number().int().min(0).max(3),icu:z.boolean(),general:z.boolean(),vent:z.boolean(),oxygen:z.boolean(),bank:z.boolean(),ambulance:z.boolean(),autoSwitch:z.boolean().optional(),slaMs:z.number().int().min(MIN_RESPONSE_SLA_MS).max(MAX_RESPONSE_SLA_MS).optional(),aiScore:z.number().int().min(0).max(100).optional(),parallel:z.boolean().optional(),sbarNote:z.string().trim().max(240).optional(),preferAffordable:z.boolean().optional(),consent:z.literal(true)}),
  z.object({op:z.literal('update'),i:idx,name:z.string().trim().min(2).max(100),address:z.string().trim().min(2).max(200),lat:z.number().min(-90).max(90).nullable().optional(),lng:z.number().min(-180).max(180).nullable().optional(),publicPhone:z.string().max(40).regex(/^[+0-9 ()-]*$/).optional(),beds:qty,general:qty,oxygen:qty,bloodBank:z.boolean(),vent:qty,rate:z.number().int().min(0).max(999999),generalRate:z.number().int().min(0).max(999999).optional(),extraBeds:countObject(activeBedTypes.map(x=>x[0])).optional(),equipment:countObject(equipmentTypes.map(x=>x[0])).optional(),facilityServices:z.array(z.enum(facilities.map(x=>x[0]) as [typeof facilities[number][0],...typeof facilities[number][0][]])).max(facilities.length).optional(),specialistCounts:countObject(activeSpecialityIds.map(String)).optional(),notificationPhone:z.string().regex(/^\+[1-9][0-9]{7,14}$/).or(z.literal('')).optional(),notificationConsent:z.boolean().optional(),on:z.boolean(),spec:z.array(z.number().int().min(0).max(specialities.length-1)).max(activeSpecialityIds.length).refine(ids=>ids.every(i=>activeSpecialityIds.includes(i)))}),
  z.object({op:z.literal('decision'),code:z.string().max(15),status:z.enum(['accept','cancel','complete','refer']),i:idx,confirmed:z.boolean().optional()}),
  z.object({op:z.literal('alert')}),
@@ -46,11 +46,27 @@ async function run(req:Request){try{
  if(!validWrite(req))return noStore({},403)
  let job:ReturnType<typeof prepareNotice>;
  let a: z.infer<typeof input>;try{a=input.parse(await readJSON(req))}catch{return noStore({error:'Invalid input.'},400)}
- let issuedKey:string|undefined,whatsappUrl:string|undefined; if(a.op==='book'){
+ let issuedKey:string|undefined,whatsappUrl:string|undefined; const extraJobs:NonNullable<ReturnType<typeof prepareNotice>>[]=[]; if(a.op==='book'){
  if(role)return noStore({},403);const h=available(d,a.i)
  if(!h.verification||!h.name||!h.fresh||!h.on||!matchesSpecialty(h.spec,a.category)||a.icu&&!h.beds||a.general&&!h.general||a.vent&&!h.vent||a.oxygen&&!h.oxygen||a.bank&&!h.bloodBank||(Number(a.icu)+Number(a.general)+Number(!!a.bedType)>1)||a.bedType&&!h.extraBeds[a.bedType]||a.whatsappConsent&&(!a.phone||!isIntlPhone(a.phone))||d.passes.length>=500)return noStore({error:'Requested resources unavailable.'},409)
- let code='MF-'+crypto.randomUUID().slice(0,4).toUpperCase();while(d.passes.some(p=>p.code===code))code='MF-'+crypto.randomUUID().slice(0,4).toUpperCase()
- const verifiedPhone=!!a.phone&&await phoneVerified(user,a.phone);const {op,consent,...fields}=a;const slaMs=a.slaMs??DEFAULT_RESPONSE_SLA_MS;const p:Pass={ownerId:owner!,verifiedPhone,...fields,slaMs,respondBy:now+slaMs,autoSwitch:a.autoSwitch??true,triedHospitals:[a.i],alias:'Patient',created:now,until:now+600000,code,status:'pending'};job=prepareNotice(p,'hospitalNotice',h.notificationPhone,h.notificationConsent);d.passes.unshift(p)
+ const verifiedPhone=!!a.phone&&await phoneVerified(user,a.phone);const {op,consent,parallel,...fields}=a
+ if(parallel&&d.passes.length<=497){
+  const ranked=rankHospitalsForCase(d,{cat:a.category,sub:a.sub,sev:a.severity,bed:a.icu?'icu':a.general?'general':a.bedType||'none',oxygen:a.oxygen,vent:a.vent,bank:a.bank,ambulance:a.ambulance,preferAffordable:a.preferAffordable})
+  const others=ranked.filter(r=>r.hospital.i!==a.i).slice(0,2)
+  const raceId=crypto.randomUUID().slice(0,8),targets=[a.i,...others.map(x=>x.hospital.i)],raceSla=60000
+  for(let idxPos=targets.length-1;idxPos>=0;idxPos--){
+   const ti=targets[idxPos],th=available(d,ti)
+   let rCode='MF-'+crypto.randomUUID().slice(0,4).toUpperCase();while(d.passes.some(p=>p.code===rCode))rCode='MF-'+crypto.randomUUID().slice(0,4).toUpperCase()
+   const rScore=idxPos===0?a.aiScore:others[idxPos-1]?.score
+   const rp:Pass={ownerId:owner!,verifiedPhone,...fields,i:ti,slaMs:raceSla,respondBy:now+raceSla,autoSwitch:a.autoSwitch??true,triedHospitals:targets,parallelGroup:raceId,aiScore:rScore,alias:'Patient',created:now,until:now+600000,code:rCode,status:'pending'}
+   const j=prepareNotice(rp,'hospitalNotice',th.notificationPhone,th.notificationConsent)
+   if(j)extraJobs.push(j)
+   d.passes.unshift(rp)
+  }
+ }else{
+  let code='MF-'+crypto.randomUUID().slice(0,4).toUpperCase();while(d.passes.some(p=>p.code===code))code='MF-'+crypto.randomUUID().slice(0,4).toUpperCase()
+  const slaMs=a.slaMs??DEFAULT_RESPONSE_SLA_MS;const p:Pass={ownerId:owner!,verifiedPhone,...fields,slaMs,respondBy:now+slaMs,autoSwitch:a.autoSwitch??true,triedHospitals:[a.i],alias:'Patient',created:now,until:now+600000,code,status:'pending'};job=prepareNotice(p,'hospitalNotice',h.notificationPhone,h.notificationConsent);d.passes.unshift(p)
+ }
  }else if(a.op==='reveal'){
  const p=d.passes.find(x=>x.code===a.code)
  if(!p||role==='admin'||(role===null&&(!owner||p.ownerId!==owner))||(role!==null&&role!=='hospital:'+p.i))return noStore({},403)
@@ -80,13 +96,13 @@ async function run(req:Request){try{
    const h=available({...d,passes:d.passes.filter(x=>x.code!==p.code)},p.i)
    if(!h.verification||!h.on||!h.fresh||p.category!==undefined&&!matchesSpecialty(h.spec,p.category)||p.icu&&!h.beds||p.general&&!h.general||p.bedType&&(!activeBedKeys.includes(p.bedType)||!h.extraBeds[p.bedType])||p.vent&&!h.vent||p.oxygen&&!h.oxygen||p.bank&&!h.bloodBank)return noStore({error:'Availability changed. Confirm current facility inventory before accepting.'},409)
    if(p.category!==undefined&&!hasReportedSpecialty(h.spec,p.category)&&a.confirmed!==true)return noStore({error:'Confirm appropriate specialist care and requested resources before accepting emergency intake.'},409)
-   if(p.transferFrom){const origin=d.passes.find(x=>x.code===p.transferFrom);if(origin?.status!=='accept')return noStore({error:'Original request no longer active.'},409);origin.status='complete';origin.completedAt=now;delete origin.driver;delete origin.doctor;delete origin.gps}p.acceptedAt=now;p.qrId=crypto.randomUUID();job=prepareNotice(p,'patientAcceptNotice',p.phone,p.whatsappConsent===true)
+   if(p.transferFrom){const origin=d.passes.find(x=>x.code===p.transferFrom);if(origin?.status!=='accept')return noStore({error:'Original request no longer active.'},409);origin.status='complete';origin.completedAt=now;delete origin.driver;delete origin.doctor;delete origin.gps}p.acceptedAt=now;p.qrId=crypto.randomUUID();cancelParallelSiblings(d,p);job=prepareNotice(p,'patientAcceptNotice',p.phone,p.whatsappConsent===true)
   }else if(a.status==='complete'){p.completedAt=now;if(p.phone&&isIntlPhone(p.phone)){whatsappUrl=whatsappCompletionUrl(p.phone,p,d.h[p.i].name,d.h[p.i].address);p.completionWhatsAppUrl=whatsappUrl;job=prepareNotice(p,'patientCompleteNotice',p.phone,true,decodeURIComponent(whatsappUrl.split('text=')[1]||''))}else{job=prepareNotice(p,'patientCompleteNotice',p.phone,p.whatsappConsent===true)}}
   p.status=a.status;if(a.status!=='accept'){delete p.driver;delete p.doctor;delete p.gps}
  }
  }else{const result=await operate(d,a,role,owner);if(!result)return noStore({error:'Check permissions, status and current availability.'},409);job=result.job;issuedKey=result.key}
  d.log=[{at:now,i:'i'in a&&typeof a.i==='number'?a.i:-1,action:a.op==='decision'?a.status:a.op},...d.log].slice(0,150)
- if(!await write(id,r.version,await seal(d,id)))return noStore({error:'Concurrent update. Try again.'},409);if(issuedKey)return noStore({...view(d,role,owner),issuedKey},200,setCookieHeader);if(job){try{await dispatchNotice(id,job);const latest=await row(id,await seal(initial(),id));return noStore({...view(normalize(await unseal<Data>(latest.value,id)),role,owner),...(whatsappUrl?{whatsappUrl}:{})},200,setCookieHeader)}catch{/* Booking committed; notification failure must not invite a duplicate booking. */}}return noStore({...view(d,role,owner),...(whatsappUrl?{whatsappUrl}:{})},200,setCookieHeader)
+ if(!await write(id,r.version,await seal(d,id)))return noStore({error:'Concurrent update. Try again.'},409);if(issuedKey)return noStore({...view(d,role,owner),issuedKey},200,setCookieHeader);const allJobs=[...(job?[job]:[]),...extraJobs];if(allJobs.length){try{for(const jb of allJobs)await dispatchNotice(id,jb);const latest=await row(id,await seal(initial(),id));return noStore({...view(normalize(await unseal<Data>(latest.value,id)),role,owner),...(whatsappUrl?{whatsappUrl}:{})},200,setCookieHeader)}catch{/* Booking committed; notification failure must not invite a duplicate booking. */}}return noStore({...view(d,role,owner),...(whatsappUrl?{whatsappUrl}:{})},200,setCookieHeader)
  }catch{return noStore({error:'Secure storage unavailable. Please retry later.'},503)}}
 export const GET=run
 export const POST=run

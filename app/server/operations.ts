@@ -18,6 +18,15 @@ export const operations=[
  z.object({op:z.literal('family'),code,phone:z.string().regex(/^\+[1-9]\d{7,14}$/),consent:z.literal(true)}),
  z.object({op:z.literal('dispatch'),code,kind:z.enum(['driver','doctor','stop'])}),
 ] as const
+export function cancelParallelSiblings(d:Data,accepted:Pass){
+ if(!accepted.parallelGroup)return
+ for(const x of d.passes){
+  if(x.parallelGroup===accepted.parallelGroup&&x.code!==accepted.code&&x.status==='pending'){
+   x.status='cancel';x.supersededBy=accepted.code;delete x.driver;delete x.doctor;delete x.gps
+  }
+ }
+}
+
 export function forwardPassToNext(
  d:Data,
  p:Pass,
@@ -26,7 +35,8 @@ export function forwardPassToNext(
 ):{next?:Pass;job?:ReturnType<typeof prepareNotice>;exhausted?:boolean}{
  if(p.status!=='pending'||p.until<=now||d.passes.length>=500)return {}
  const sla=p.slaMs??DEFAULT_RESPONSE_SLA_MS
- const tried=Array.from(new Set([...(p.triedHospitals??[p.i]),p.i]))
+ const siblings=p.parallelGroup?d.passes.filter(x=>x.parallelGroup===p.parallelGroup&&x.status==='pending'):[p]
+ const tried=Array.from(new Set([...(p.triedHospitals??[p.i]),...siblings.map(s=>s.i),p.i]))
  const ranked=rankHospitalsForCase(d,{
   cat:p.category??-1,
   sub:p.sub,
@@ -36,18 +46,23 @@ export function forwardPassToNext(
   vent:p.vent,
   bank:p.bank,
   ambulance:p.ambulance,
+  preferAffordable:p.preferAffordable,
   pos:opts.pos??null,
   exclude:tried,
  })
  const target=opts.nextI!==undefined?ranked.find(r=>r.hospital.i===opts.nextI):ranked[0]
  if(!target){
-  if(opts.timedOut){p.status='cancel';p.timedOut=true;delete p.driver;delete p.doctor;delete p.gps;return {exhausted:true}}
+  if(opts.timedOut){
+   for(const s of siblings){s.status='cancel';s.timedOut=true;delete s.driver;delete s.doctor;delete s.gps}
+   return {exhausted:true}
+  }
   return {}
  }
  let nextCode='MF-'+crypto.randomUUID().slice(0,4).toUpperCase()
  while(d.passes.some(x=>x.code===nextCode))nextCode='MF-'+crypto.randomUUID().slice(0,4).toUpperCase()
- p.status='cancel';p.timedOut=true;p.escalatedTo=nextCode;delete p.driver;delete p.doctor;delete p.gps
- const next:Pass={ownerId:p.ownerId,verifiedPhone:p.verifiedPhone,code:nextCode,alias:p.alias,name:p.name,phone:p.phone,photoCaptured:p.photoCaptured,photoData:p.photoData,category:p.category,sub:p.sub,severity:p.severity,icu:p.icu,general:p.general,bedType:p.bedType,oxygen:p.oxygen,vent:p.vent,bank:p.bank,ambulance:p.ambulance,blood:p.blood,allergy:p.allergy,whatsappConsent:p.whatsappConsent,abhaId:p.abhaId,coverage:p.coverage,escalatedFrom:p.code,i:target.hospital.i,created:now,until:now+600000,respondBy:now+sla,slaMs:sla,autoSwitch:p.autoSwitch??true,triedHospitals:[...tried,target.hospital.i],aiScore:target.score,status:'pending'}
+ for(const s of siblings){s.status='cancel';s.timedOut=true;s.escalatedTo=nextCode;delete s.driver;delete s.doctor;delete s.gps}
+ const nextSla=p.parallelGroup?DEFAULT_RESPONSE_SLA_MS:sla
+ const next:Pass={ownerId:p.ownerId,verifiedPhone:p.verifiedPhone,code:nextCode,alias:p.alias,name:p.name,phone:p.phone,photoCaptured:p.photoCaptured,photoData:p.photoData,category:p.category,sub:p.sub,severity:p.severity,icu:p.icu,general:p.general,bedType:p.bedType,oxygen:p.oxygen,vent:p.vent,bank:p.bank,ambulance:p.ambulance,blood:p.blood,allergy:p.allergy,whatsappConsent:p.whatsappConsent,abhaId:p.abhaId,coverage:p.coverage,sbarNote:p.sbarNote,preferAffordable:p.preferAffordable,escalatedFrom:p.code,i:target.hospital.i,created:now,until:now+600000,respondBy:now+nextSla,slaMs:nextSla,autoSwitch:p.autoSwitch??true,triedHospitals:[...tried,target.hospital.i],aiScore:target.score,status:'pending'}
  d.passes.unshift(next)
  return {next,job:prepareNotice(next,'hospitalNotice',target.hospital.notificationPhone,target.hospital.notificationConsent)}
 }
@@ -55,8 +70,12 @@ export function forwardPassToNext(
 export function advanceTimedOutPasses(d:Data,now:number){
  const jobs:NonNullable<ReturnType<typeof prepareNotice>>[]=[]
  let changed=false
+ const seenGroups=new Set<string>()
  const overdue=d.passes.filter(p=>p.status==='pending'&&p.autoSwitch!==false&&p.until>now&&now>=(p.respondBy??((p.created??now)+(p.slaMs??DEFAULT_RESPONSE_SLA_MS))))
  for(const p of overdue){
+  const key=p.parallelGroup||p.code
+  if(seenGroups.has(key)||p.status!=='pending')continue
+  seenGroups.add(key)
   const res=forwardPassToNext(d,p,now,{timedOut:true})
   if(res.next||res.exhausted){
    changed=true

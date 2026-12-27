@@ -1,7 +1,6 @@
 'use client'
 import {useState,useEffect,useRef} from 'react'
-import {HeartPulse,Phone,Languages,Ticket,ShieldCheck} from 'lucide-react'
-import Scene from './Scene'
+import {HeartPulse,Phone,Languages,Ticket} from 'lucide-react'
 import Wizard from './Wizard'
 import {PassView} from './PassView'
 import {WhatsAppSupport} from './SupportTools'
@@ -204,10 +203,10 @@ export default function Home() {
           p.autoSwitch !== false &&
           p.until > now &&
           now >= (p.respondBy ?? ((p.created ?? now) + (p.slaMs ?? DEFAULT_RESPONSE_SLA_MS))) &&
-          !escalating.current.has(p.code),
+          !escalating.current.has(p.parallelGroup || p.code),
       )
       if (due) {
-        escalating.current.add(due.code)
+        escalating.current.add(due.parallelGroup || due.code)
         void mut({op: 'escalate', code: due.code, auto: true})
       }
     }
@@ -283,31 +282,7 @@ export default function Home() {
           </div>
         )}
         {page === 0 ? (
-          <>
-            <section className="hero">
-              <div>
-                <div className="demo">
-                  <ShieldCheck size={18} />
-                  {t('PRIVATE WORKSPACE', 'निजी वर्कस्पेस')}
-                </div>
-                <h1>{t('Care starts before you arrive.', 'देखभाल आपके पहुँचने से पहले शुरू।')}</h1>
-                <p>
-                  {t(
-                    'Coordinate admission requests, match available facilities, and follow every step.',
-                    'प्रवेश अनुरोध, उपलब्ध सुविधाएँ और हर चरण एक ही जगह।',
-                  )}
-                </p>
-                <small>
-                  {t(
-                    'Pre-launch setup: use non-real patient information until clinical and privacy review is completed.',
-                    'पूर्व-लॉन्च सेटअप: समीक्षा पूरी होने तक वास्तविक मरीज़ की जानकारी न दें।',
-                  )}
-                </small>
-              </div>
-              <Scene />
-            </section>
-            <Wizard {...{d, t, hi, mut, busy}} />
-          </>
+          <Wizard {...{d, t, hi, mut, busy}} />
         ) : (
           <section className="staff">
             <h1>

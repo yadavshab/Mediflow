@@ -44,6 +44,10 @@ export default function Wizard({
   const [waConsent, WA] = useState(false)
   const [autoSwitch, AutoSwitch] = useState(true)
   const [slaMs, SlaMs] = useState(DEFAULT_RESPONSE_SLA_MS)
+  const [parallel, Parallel] = useState(false)
+  const [preferAffordable, PreferAffordable] = useState(false)
+  const [sbarNote, SbarNote] = useState('')
+  const [aiReasoning, AiReasoning] = useState('')
   const geo = useLiveLocation(true, true)
 
   const steps = [
@@ -63,6 +67,7 @@ export default function Wizard({
     vent,
     bank,
     ambulance,
+    preferAffordable,
     pos: geo.pos,
   })
   const hospitals = rankedHospitals.map(r => r.hospital)
@@ -91,13 +96,18 @@ export default function Wizard({
   ].filter(Boolean)
 
   function applyVoice(text: string) {
+    SbarNote(text.trim().slice(0, 240))
     const guess = inferDiseaseTriage(text)
     if (!guess) return
     C(guess.cat)
     U(guess.sub ?? 0)
     H(-1)
+    AiReasoning(hi ? guess.reasoningHi : guess.reasoningEn)
     const matchedSev = guess.sev ?? sev
-    if (guess.sev !== undefined) V(guess.sev)
+    if (guess.sev !== undefined) {
+      V(guess.sev)
+      if (guess.sev === 3) Parallel(true)
+    }
     if (guess.bed) B(guess.bed)
     if (guess.oxygen) O(true)
     if (guess.vent) W(true)
@@ -131,6 +141,9 @@ export default function Wizard({
       ambulance,
       autoSwitch,
       slaMs,
+      parallel,
+      preferAffordable,
+      sbarNote: sbarNote || undefined,
       aiScore: selectedRanked?.score,
       consent: true,
     })
@@ -140,14 +153,16 @@ export default function Wizard({
     if (busy || !nameValid || !phoneValid) return
     const targetCat = cat >= 0 ? cat : 0
     const targetSub = sub >= 0 ? sub : 0
-    const best = rankHospitalsForCase(d, {
-      cat: targetCat,
-      sub: targetSub,
-      sev: 3,
-      bed: 'icu',
-      oxygen: true,
-      pos: geo.pos,
-    })[0] || rankHospitalsForCase(d, {cat: targetCat, sev: 3, bed: 'general', pos: geo.pos})[0]
+    const best =
+      rankHospitalsForCase(d, {
+        cat: targetCat,
+        sub: targetSub,
+        sev: 3,
+        bed: 'icu',
+        oxygen: true,
+        preferAffordable,
+        pos: geo.pos,
+      })[0] || rankHospitalsForCase(d, {cat: targetCat, sev: 3, bed: 'general', preferAffordable, pos: geo.pos})[0]
     if (!best) return
     await mut({
       op: 'book',
@@ -167,7 +182,10 @@ export default function Wizard({
       bank: false,
       ambulance: true,
       autoSwitch: true,
-      slaMs: 120000,
+      slaMs: 60000,
+      parallel: true,
+      preferAffordable,
+      sbarNote: sbarNote || undefined,
       aiScore: best.score,
       consent: true,
     })
@@ -258,10 +276,24 @@ export default function Wizard({
                   disabled={busy || !nameValid || !phoneValid}
                   onClick={() => void quickSos()}
                 >
-                  {t('Send SOS to #1 AI Hospital', '#1 AI अस्पताल को SOS भेजें')} <ArrowRight size={17} />
+                  {t('60s Parallel SOS · Top 3 AI Hospitals', '60 सेकंड समानांतर SOS · शीर्ष 3 अस्पताल')} <ArrowRight size={17} />
                 </button>
               </div>
+              <label className="consent" style={{margin: '4px 0 0'}}>
+                <input
+                  type="checkbox"
+                  checked={preferAffordable}
+                  onChange={e => PreferAffordable(e.target.checked)}
+                />
+                {t('Prioritize Govt / PM-JAY / low-cost hospitals', 'सरकारी / PM-JAY / किफ़ायती अस्पतालों को प्राथमिकता दें')}
+              </label>
             </div>
+            {aiReasoning && (
+              <div className="aimatch" role="status">
+                <span className="aibadge">{t('AI Clinical Reasoning', 'AI नैदानिक कारण')}</span>
+                <small>{aiReasoning}</small>
+              </div>
+            )}
             <p>{t('Or step through full details below. This is not a diagnosis.', 'या नीचे पूरा विवरण चुनें। यह निदान नहीं है।')}</p>
             <div className="categorygrid">
               {categories.map((c, i) => (
@@ -617,7 +649,14 @@ export default function Wizard({
               </div>
             </div>
             <div className="toolpanel">
-              <h3>{t('AI auto-fallback if hospital does not accept', 'अस्पताल द्वारा स्वीकार न करने पर AI ऑटो-विकल्प')}</h3>
+              <h3>{t('AI auto-fallback & critical race', 'AI ऑटो-विकल्प और आपात रेस')}</h3>
+              <label className="consent">
+                <input type="checkbox" checked={parallel} onChange={e => Parallel(e.target.checked)} />
+                {t(
+                  '60s Parallel First-Accept-Wins (ping Top 3 AI hospitals simultaneously; first accept locks pass)',
+                  '60 सेकंड समानांतर रेस (शीर्ष 3 AI अस्पतालों को एक साथ भेजें; पहला स्वीकार करने वाला लॉक होगा)',
+                )}
+              </label>
               <label className="consent">
                 <input type="checkbox" checked={autoSwitch} onChange={e => AutoSwitch(e.target.checked)} />
                 {t(
@@ -627,6 +666,7 @@ export default function Wizard({
               </label>
               <div className="choices">
                 {[
+                  [60000, t('1 min (Race)', '1 मिनट')],
                   [120000, t('2 min', '2 मिनट')],
                   [150000, t('2.5 min (Recommended)', '2.5 मिनट (सुझावित)')],
                   [180000, t('3 min', '3 मिनट')],

@@ -1,10 +1,10 @@
-import {available,type Data} from './data'
-import {categories,hasReportedSpecialty,matchesSpecialty,specFor} from './categories'
-import {activeSpecialityIds,specialities} from './inventory'
+import {available,type Data,type Pass} from './data'
+import {categories,hasReportedSpecialty,matchesSpecialty,severity,severityHi,specFor} from './categories'
+import {activeSpecialityIds,bedLabel,specialities} from './inventory'
 import {km} from './nearby'
 
 export const DEFAULT_RESPONSE_SLA_MS=150000
-export const MIN_RESPONSE_SLA_MS=120000
+export const MIN_RESPONSE_SLA_MS=60000
 export const MAX_RESPONSE_SLA_MS=180000
 
 export type TriageGuess={
@@ -17,6 +17,8 @@ export type TriageGuess={
  bank?:boolean
  ambulance?:boolean
  reason:string
+ reasoningEn:string
+ reasoningHi:string
 }
 
 export type RankedHospital={
@@ -24,24 +26,25 @@ export type RankedHospital={
  score:number
  distanceKm:number|null
  specialtyMatch:boolean
+ recentPenalties:number
  reasonsEn:string[]
  reasonsHi:string[]
 }
 
-const subRules:{rx:RegExp;cat:number;sub:number;sev?:number;bed?:string;oxygen?:boolean;vent?:boolean;bank?:boolean;ambulance?:boolean}[]=[
- {rx:/heart attack|myocardial|cardiac arrest|दिल का दौरा|हार्ट अटैक/,cat:0,sub:1,sev:3,bed:'icu',oxygen:true,ambulance:true},
- {rx:/chest pain|angina|सीने में दर्द|छाती में दर्द/,cat:0,sub:0,sev:2,bed:'icu',oxygen:true},
+const subRules:{rx:RegExp;cat:number;sub:number;sev?:number;bed?:string;oxygen?:boolean;vent?:boolean;bank?:boolean;ambulance?:boolean;clueEn?:string;clueHi?:string}[]=[
+ {rx:/heart attack|myocardial|cardiac arrest|left arm.*pain|chest.*sweat|pasina.*sine|दिल का दौरा|हार्ट अटैक|बाएं हाथ/,cat:0,sub:1,sev:3,bed:'icu',oxygen:true,ambulance:true,clueEn:'Acute cardiac risk (chest/arm pain or sweating) -> prioritizes Cardiology + Cath Lab + ICU',clueHi:'हृदय आपात जोखिम -> कार्डियोलॉजी, कैथ लैब और ICU को प्राथमिकता'},
+ {rx:/chest pain|angina|bp high|hypertension|सीने में दर्द|छाती में दर्द|बीपी/,cat:0,sub:0,sev:2,bed:'icu',oxygen:true,clueEn:'Chest pain / hypertensive complaint -> recommends Cardiology evaluation',clueHi:'सीने में दर्द / बीपी -> हृदय रोग विशेषज्ञ जांच'},
  {rx:/palpitation|arrhythmia|irregular heart|अनियमित धड़कन|धड़कन/,cat:0,sub:2,sev:2,bed:'icu'},
- {rx:/stroke|paralysis|slurred speech|लकवा|स्ट्रोक|फालिज/,cat:1,sub:0,sev:3,bed:'icu',ambulance:true},
+ {rx:/stroke|paralysis|slurred speech|face droop|chakkar.*weak|लकवा|स्ट्रोक|फालिज|चक्कर/,cat:1,sub:0,sev:3,bed:'icu',ambulance:true,clueEn:'Neurological deficit signs -> prioritizes Neurology + CT/MRI brain imaging',clueHi:'तंत्रिका/स्ट्रोक संकेत -> न्यूरोलॉजी और CT/MRI सुविधा आवश्यक'},
  {rx:/seizure|epilepsy|fits|मिर्गी|दौरे/,cat:1,sub:1,sev:2,bed:'icu'},
- {rx:/unconscious|faint|coma|बेहोश|होश नहीं/,cat:1,sub:2,sev:3,bed:'icu',ambulance:true},
- {rx:/road accident|crash|collision|सड़क दुर्घटना|एक्सीडेंट/,cat:2,sub:0,sev:3,bed:'icu',bank:true,ambulance:true},
+ {rx:/unconscious|faint|coma|unresponsive|बेहोश|होश नहीं/,cat:1,sub:2,sev:3,bed:'icu',ambulance:true},
+ {rx:/road accident|crash|collision|सड़क दुर्घटना|एक्सीडेंट/,cat:2,sub:0,sev:3,bed:'icu',bank:true,ambulance:true,clueEn:'High-energy trauma -> prioritizes Trauma Surgery, OT, CT & Blood Bank',clueHi:'गंभीर दुर्घटना -> ट्रॉमा सर्जरी, OT और ब्लड बैंक को प्राथमिकता'},
  {rx:/heavy bleeding|hemorrhage|रक्तस्राव|खून बह/,cat:2,sub:1,sev:3,bank:true},
  {rx:/fracture|broken bone|हड्डी टूट|फ्रैक्चर/,cat:2,sub:2,sev:2,bed:'general'},
  {rx:/severe asthma|asthma attack|गंभीर अस्थमा|दमा/,cat:3,sub:0,sev:2,oxygen:true},
- {rx:/breathing|shortness of breath|dyspnea|spo2|सांस लेने|सांस फूल/,cat:3,sub:1,sev:2,oxygen:true},
+ {rx:/breathing|shortness of breath|dyspnea|spo2|sans nahi|सांस लेने|सांस फूल|सांस नहीं/,cat:3,sub:1,sev:3,oxygen:true,clueEn:'Respiratory distress / low oxygen risk -> prioritizes Pulmonology, O2 & HFNC',clueHi:'सांस की गंभीर तकलीफ -> पल्मोनोलॉजी और ऑक्सीजन/HFNC प्राथमिकता'},
  {rx:/choking|airway blocked|दम घुट|गले में अटक/,cat:3,sub:2,sev:3,oxygen:true,ambulance:true},
- {rx:/infant breathing|newborn|baby breath|शिशु को सांस|नवजात/,cat:4,sub:2,sev:3,bed:'nicu',oxygen:true},
+ {rx:/infant breathing|newborn|baby breath|शिशु को सांस|नवजात/,cat:4,sub:2,sev:3,bed:'nicu',oxygen:true,clueEn:'Neonatal distress -> matches Pediatrics + Neonatology + NICU beds',clueHi:'शिशु आपात स्थिति -> बाल रोग और NICU बेड को प्राथमिकता'},
  {rx:/dehydration|निर्जलीकरण|दस्त उल्टी/,cat:4,sub:1,sev:2,bed:'general'},
  {rx:/child.*fever|pediatric.*fever|बच्चे.*बुखार|तेज़ बुखार/,cat:4,sub:0,sev:2,bed:'general'},
  {rx:/labor|delivery|contraction|प्रसव|डिलीवरी/,cat:5,sub:0,sev:2,bed:'general',ambulance:true},
@@ -63,9 +66,9 @@ const subRules:{rx:RegExp;cat:number;sub:number;sev?:number;bed?:string;oxygen?:
  {rx:/heatstroke|heat stroke|लू लग/,cat:11,sub:2,sev:2,bed:'general'},
  {rx:/panic|psych|self.?harm|घबराहट|मनोविकृति|आत्म/,cat:12,sub:0,sev:2,bed:'general'},
  {rx:/eye|nosebleed|आंख|नाक से खून/,cat:13,sub:0,sev:1,bed:'general'},
- {rx:/kidney failure|dialysis|renal failure|किडनी फेल|डायलिसिस|गुर्दा/,cat:14,sub:2,sev:3,bed:'icu'},
+ {rx:/kidney failure|dialysis|renal failure|किडनी फेल|डायलिसिस|गुर्दा/,cat:14,sub:2,sev:3,bed:'icu',clueEn:'Renal failure -> prioritizes Nephrology/Urology + active Dialysis stations',clueHi:'गुर्दा विफलता -> नेफ्रोलॉजी और डायलिसिस सुविधा को प्राथमिकता'},
  {rx:/kidney stone|पथरी|पेशाब रुक/,cat:14,sub:0,sev:2,bed:'general'},
- {rx:/snake|सांप/,cat:15,sub:0,sev:3,bed:'icu',ambulance:true},
+ {rx:/snake|सांप/,cat:15,sub:0,sev:3,bed:'icu',ambulance:true,clueEn:'Snake envenomation -> matches Emergency Toxicology & Critical Care ICU',clueHi:'सांप काटना -> विष चिकित्सा (Toxicology) और ICU प्राथमिकता'},
  {rx:/dog bite|rabies|कुत्ता काट/,cat:15,sub:1,sev:2,bed:'general'},
  {rx:/scorpion|बिच्छू/,cat:15,sub:2,sev:2,bed:'general'},
 ]
@@ -119,7 +122,9 @@ export function inferDiseaseTriage(text:string):TriageGuess|null{
  if(/blood|ब्लड|रक्त/.test(q))bank=true
  if(/ambulance|एम्बुलेंस/.test(q))ambulance=true
  const label=categories[cat]?.[0]||'General'
- return {cat,sub,sev,bed,oxygen,vent,bank,ambulance,reason:label}
+ const reasoningEn=subHit?.clueEn||`${label} intake -> matched specialist capability and bed availability`
+ const reasoningHi=subHit?.clueHi||`${categories[cat]?.[1]||'आपातकाल'} -> विशेषज्ञता और बेड के अनुसार मिलान`
+ return {cat,sub,sev,bed,oxygen,vent,bank,ambulance,reason:label,reasoningEn,reasoningHi}
 }
 
 const catEquipment:Record<number,string[]>={
@@ -170,12 +175,22 @@ export function rankHospitalsForCase(
   vent?:boolean
   bank?:boolean
   ambulance?:boolean
+  preferAffordable?:boolean
   pos?:{lat:number;lng:number}|null
   exclude?:number[]
  }
 ):RankedHospital[]{
+ const now=Date.now()
  const excluded=new Set(opts.exclude??[])
  const bed=opts.bed||'general'
+ const penaltyWindow=1800000
+ const penaltyMap=new Map<number,number>()
+ for(const p of d.passes){
+  if((p.timedOut||p.escalatedTo)&&now-(p.created??0)<penaltyWindow){
+   penaltyMap.set(p.i,(penaltyMap.get(p.i)||0)+1)
+  }
+ }
+
  const eligible=d.h
   .map(raw=>available(d,raw.i))
   .filter(h=>
@@ -258,6 +273,12 @@ export function rankHospitalsForCase(
    reasonsHi.push(`${h.equipment.ambulance} एम्बुलेंस`)
   }
 
+  if(opts.preferAffordable&&h.rate>0&&h.rate<=3500){
+   score+=14
+   reasonsEn.push('Govt / Low-cost tariff')
+   reasonsHi.push('किफ़ायती / सरकारी दर')
+  }
+
   const bedCount=bed==='icu'?h.beds:bed==='general'?h.general:bed==='none'?h.general+h.beds:(h.extraBeds[bed]||0)
   score+=Math.min(8,Math.floor(bedCount/5))
 
@@ -269,12 +290,52 @@ export function rankHospitalsForCase(
    reasonsHi.push(`${distanceKm.toFixed(1)} किमी दूर`)
   }
 
-  const clamped=Math.max(45,Math.min(99,Math.round(score)))
-  return {hospital:h,score:clamped,distanceKm,specialtyMatch,reasonsEn:reasonsEn.slice(0,3),reasonsHi:reasonsHi.slice(0,3)}
+  // Self-healing penalty: hospitals with recent SLA timeouts or referrals drop temporarily.
+  const recentPenalties=penaltyMap.get(h.i)||0
+  if(recentPenalties>0){
+   score-=Math.min(36,recentPenalties*18)
+   reasonsEn.unshift('Recent delayed response')
+   reasonsHi.unshift('हाल ही में देरी हुई')
+  }
+
+  const clamped=Math.max(25,Math.min(99,Math.round(score)))
+  return {hospital:h,score:clamped,distanceKm,specialtyMatch,recentPenalties,reasonsEn:reasonsEn.slice(0,3),reasonsHi:reasonsHi.slice(0,3)}
  }).sort((a,b)=>{
   if(b.score!==a.score)return b.score-a.score
   const da=a.distanceKm??Infinity,db=b.distanceKm??Infinity
   if(da!==db)return da-db
   return a.hospital.i-b.hospital.i
  })
+}
+
+export function generateSbarSummary(p:Pick<Pass,'category'|'sub'|'severity'|'blood'|'allergy'|'icu'|'general'|'bedType'|'oxygen'|'vent'|'bank'|'ambulance'|'sbarNote'>,hi:boolean){
+ const c=p.category!==undefined?categories[p.category]:undefined
+ const catName=c?.[hi?1:0]||(hi?'आपात स्थिति':'Emergency')
+ const concern=c?.[hi?3:2][p.sub??0]||(hi?'त्वरित जांच':'Urgent evaluation')
+ const sev=(hi?severityHi:severity)[p.severity??0]
+ const bed=p.icu?'ICU':p.general?(hi?'सामान्य बेड':'General Bed'):bedLabel(p.bedType,hi)||(hi?'मूल्यांकन अनुसार':'As assessed')
+ const needs=[bed,p.oxygen?(hi?'ऑक्सीजन':'O2'):null,p.vent?(hi?'वेंटिलेटर':'Ventilator'):null,p.bank?(hi?'ब्लड बैंक':'Blood bank'):null,p.ambulance?(hi?'एम्बुलेंस':'Ambulance'):null].filter(Boolean).join(', ')
+ return {
+  S:hi?`${catName} — ${concern} (${sev})`:`${catName} — ${concern} (${sev})`,
+  B:hi?`रक्त समूह: ${p.blood||'—'} · एलर्जी: ${p.allergy||'अज्ञात'}${p.sbarNote?' · नोट: '+p.sbarNote:''}`:`Blood: ${p.blood||'—'} · Allergy: ${p.allergy||'unknown'}${p.sbarNote?' · Note: '+p.sbarNote:''}`,
+  A:hi?`तत्काल ER ट्रायज और रिसेप्शन सत्यापन आवश्यक`:`Requires immediate ER triage & bed confirmation`,
+  R:hi?`तैयार रखें: ${needs}`:`Prepare: ${needs}`,
+ }
+}
+
+export function firstAidForCategory(cat:number|undefined,hi:boolean):string[]{
+ const byCat:Record<number,[string[],string[]]>={
+  0:[['Keep patient seated upright and calm; loosen tight collar or belt.','Do not allow walking or physical exertion; keep emergency ID ready.'],['मरीज़ को आराम से बैठाएँ और तंग कपड़े ढीले करें।','मरीज़ को पैदल न चलाएँ; पहचान और कार्ड तैयार रखें।']],
+  1:[['Note the exact symptom onset time for stroke treatment window.','Keep airway clear; turn gently to side if vomiting, do not give food/water.'],['लक्षण शुरू होने का सही समय नोट करें (डॉक्टर को बताएं)।','कुछ खाने-पीने को न दें; उल्टी हो तो करवट दिलाएँ।']],
+  2:[['Apply firm direct pressure with clean cloth on active bleeding.','Do not move neck/spine in road accidents unless in immediate fire/traffic danger.'],['खून बहने पर साफ कपड़े से सीधा दबाव बनाए रखें।','दुर्घटना में गर्दन या रीढ़ को बिना सहारे न हिलाएँ।']],
+  3:[['Keep upright in tripod sitting posture; loosen tight clothing around chest.','Use prescribed rescue inhaler if available; avoid crowded/smoky air.'],['मरीज़ को सीधा बैठाएँ और छाती के पास कपड़े ढीले करें।','यदि डॉक्टर का इनहेलर पास हो तो उपयोग करें; धुएँ से दूर रखें।']],
+  6:[['Cool thermal burns with clean cool (not ice) running water for 15–20 minutes.','Do not apply toothpaste, oil, butter, or pop blisters.'],['जले हुए हिस्से पर 15–20 मिनट साफ ठंडा (बर्फ नहीं) पानी डालें।','तेल, टूथपेस्ट या मक्खन न लगाएँ और छाले न फोड़ें।']],
+  7:[['Keep medicine bottle or poison container safely to show ER doctors.','Do not induce vomiting unless instructed by a medical professional.'],['दवा या विष का पैकेट/बोतल डॉक्टर को दिखाने के लिए साथ रखें।','डॉक्टर की सलाह के बिना उल्टी न कराएँ।']],
+  15:[['Keep bitten limb still, immobilized, and below heart level; remove rings/watch.','Do NOT cut the wound, suck venom, or tie a tight tourniquet.'],['काटे गए अंग को स्थिर और हृदय से नीचे रखें; घड़ी/अंगूठी उतार दें।','चोट पर कट न लगाएँ, मुंह से न चूसें और कसी पट्टी न बाँधें।']],
+ }
+ const pair=cat!==undefined&&byCat[cat]?byCat[cat]:[
+  ['Keep patient calm, monitor breathing, and keep PM-JAY / ID ready at gate.','Do not give food or unprescribed medication before ER evaluation.'],
+  ['मरीज़ को शांत रखें, सांस पर नज़र रखें और ID / PM-JAY कार्ड तैयार रखें।','ER जांच से पहले बिना सलाह खाना या दवा न दें।'],
+ ]
+ return pair[hi?1:0]
 }

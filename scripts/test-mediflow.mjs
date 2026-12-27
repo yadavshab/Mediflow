@@ -174,3 +174,42 @@ const swept=await call(portal,undefined,eAdmin)
 assert.equal(swept.status,200)
 assert.equal(swept.body.passes[0].escalatedFrom,p3.code)
 console.log('PASS: AI disease triage ranking, manual/timeout auto-escalation, refer-next, background GET sweep, and tried-hospital deduplication')
+
+const sbar=triage.generateSbarSummary({category:0,sub:1,severity:3,blood:'O+',allergy:'none',icu:true,general:false,oxygen:true,vent:false,bank:false,ambulance:true,sbarNote:'Left arm pain + sweating'},false)
+assert(sbar.S.includes('Heart Attack')&&sbar.B.includes('Left arm pain')&&sbar.R.includes('ICU'))
+assert(triage.firstAidForCategory(15,false).some(tip=>tip.includes('below heart')))
+const penalData=dataMod.initial()
+const baseScore=triage.rankHospitalsForCase(penalData,{cat:0,sub:1,sev:3,bed:'icu'}).find(x=>x.hospital.i===4).score
+penalData.passes.push({code:'MF-MISS',i:4,until:Date.now()-1000,status:'cancel',timedOut:true,escalatedTo:'MF-NEXT',created:Date.now()-5000,alias:'A••••',blood:'—',allergy:'unknown',icu:true,vent:false})
+const penalizedScore=triage.rankHospitalsForCase(penalData,{cat:0,sub:1,sev:3,bed:'icu'}).find(x=>x.hospital.i===4).score
+assert(penalizedScore<baseScore)
+
+const erApi=await moduleFor('app/api/er/route.ts')
+globalThis.__MF_TEST_ID='parallel-er-owner'
+patientCookie=''
+const prSetup=(await call(staff,{op:'setup'})).body.accessKey
+const prAdmin=(await call(staff,{op:'login',role:'admin',password:prSetup})).body.token
+const raceBook=await call(portal,{op:'book',i:0,name:'Race Patient',blood:'A+',allergy:'none',category:0,sub:1,severity:3,icu:true,general:false,oxygen:true,vent:false,bank:false,ambulance:true,parallel:true,preferAffordable:true,sbarNote:'Chest pain + sweating',consent:true})
+assert.equal(raceBook.status,200)
+const racePasses=raceBook.body.passes
+assert.equal(racePasses.length,3)
+assert(racePasses.every(x=>x.parallelGroup===racePasses[0].parallelGroup&&x.status==='pending'))
+assert.equal((await call(erApi,{op:'mint',code:racePasses[1].code})).status,403)
+const minted=await call(erApi,{op:'mint',code:racePasses[1].code},prAdmin)
+assert.equal(minted.status,200)
+const u=new URL('https://example.invalid'+minted.body.path)
+const qCode=u.searchParams.get('code'),qI=Number(u.searchParams.get('i')),qExp=Number(u.searchParams.get('exp')),qSig=u.searchParams.get('sig')
+const cardRes=await erApi.GET(new Request('https://example.invalid/api/er?'+u.searchParams.toString()))
+assert.equal(cardRes.status,200)
+const cardJson=await cardRes.json()
+assert.equal(cardJson.code,qCode);assert(cardJson.sbar.B.includes('Chest pain'))
+const badCard=await erApi.GET(new Request(`https://example.invalid/api/er?code=${qCode}&i=${qI}&exp=${qExp}&sig=${qSig.slice(0,-2)}AA`))
+assert.equal(badCard.status,403)
+const erAccept=await call(erApi,{op:'decide',code:qCode,i:qI,exp:qExp,sig:qSig,action:'accept'})
+assert.equal(erAccept.status,200);assert.equal(erAccept.body.status,'accept')
+const afterRace=await call(portal,undefined,prAdmin)
+const winner=afterRace.body.passes.find(x=>x.code===qCode)
+const losers=afterRace.body.passes.filter(x=>x.code!==qCode)
+assert.equal(winner.status,'accept')
+assert(losers.every(x=>x.status==='cancel'&&x.supersededBy===qCode))
+console.log('PASS: self-healing penalty, SBAR/first-aid, 60s parallel race cancellation, and signed ER magic link')
