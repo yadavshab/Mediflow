@@ -150,7 +150,7 @@ export function WhatsAppSupport({
       {open && (
         <div className="overlay" onClick={() => setOpen(false)}>
           <section
-            className="modalcard"
+            className="modalcard wa-modal"
             role="dialog"
             aria-modal="true"
             aria-label={t('WhatsApp & Issue Support', 'WhatsApp और समस्या सहायता')}
@@ -196,7 +196,7 @@ export function WhatsAppSupport({
               />
             </label>
             <div className="actions">
-              <button type="button" className="primary" onClick={() => logAndSend(true)}>
+              <button type="button" className="wa-send" onClick={() => logAndSend(true)}>
                 <Send size={16} /> {t('Open WhatsApp & Save', 'WhatsApp खोलें और सहेजें')}
               </button>
               <button type="button" onClick={() => logAndSend(false)}>
