@@ -1,6 +1,6 @@
 'use client'
 import {useState,useEffect,useRef} from 'react'
-import {HeartPulse,Phone,Languages,Moon,Sun,Ticket,ShieldCheck} from 'lucide-react'
+import {HeartPulse,Phone,Languages,Ticket,ShieldCheck} from 'lucide-react'
 import Scene from './Scene'
 import Wizard from './Wizard'
 import {PassView} from './PassView'
@@ -15,9 +15,9 @@ const nowMs = () => Date.now()
 export default function Home() {
   const [d, D] = useState<Data>(() => initial())
   const [hi, H] = useState(false)
-  const [dark, T] = useState(false)
   const [page, G] = useState(0)
   const [notice, N] = useState('')
+  const [noticeError, NE] = useState(false)
   const [busy, W] = useState(false)
   const [loaded, F] = useState(false)
   const [lastSync, LS] = useState(0)
@@ -35,6 +35,7 @@ export default function Home() {
       )
       const escalated = x.passes.find(p => p.escalatedFrom && !known.current?.[p.code])
       if (change) {
+        NE(false)
         N(
           t(
             'Your request was ' + (change.status === 'accept' ? 'accepted' : 'completed') + '. Your pass is ready.',
@@ -42,6 +43,7 @@ export default function Home() {
           ),
         )
       } else if (escalated) {
+        NE(false)
         N(
           t(
             'Auto-forwarded to next AI best match: ' + (x.h[escalated.i]?.name || 'Hospital'),
@@ -92,6 +94,7 @@ export default function Home() {
     epoch.current++
     W(true)
     N('')
+    NE(false)
     try {
       const r = await fetch('/api/portal', {
         method: 'POST',
@@ -104,6 +107,7 @@ export default function Home() {
       })
       const x = (await r.json()) as Data & {error?: string; issuedKey?: string; whatsappUrl?: string}
       if (!r.ok) {
+        NE(true)
         N(x.error || t('Could not save.', 'सहेजा नहीं गया।'))
         return false
       }
@@ -116,9 +120,11 @@ export default function Home() {
       LS(nowMs())
       if (body.op === 'book') go(1)
       if (waUrl) window.open(waUrl, '_blank', 'noopener,noreferrer')
+      NE(false)
       N(t('Changes saved securely', 'बदलाव सुरक्षित सहेजे गए'))
       return issued || true
     } catch {
+      NE(true)
       N(t('Could not save.', 'सहेजा नहीं गया।'))
       return false
     } finally {
@@ -150,7 +156,6 @@ export default function Home() {
   useEffect(() => {
     queueMicrotask(() => {
       H(localStorage.lang === 'hi')
-      T(localStorage.theme === 'dark')
       void load()
     })
     const k = setInterval(() => void load(), 2000)
@@ -176,8 +181,7 @@ export default function Home() {
 
   useEffect(() => {
     document.documentElement.lang = hi ? 'hi' : 'en'
-    document.documentElement.classList.toggle('dark', dark)
-  }, [hi, dark])
+  }, [hi])
 
   useEffect(() => {
     if (!notice) return
@@ -236,15 +240,6 @@ export default function Home() {
             >
               <Languages size={18} />
               {hi ? 'English' : 'हिन्दी'}
-            </button>
-            <button
-              aria-label="Toggle dark mode"
-              onClick={() => {
-                localStorage.theme = dark ? 'light' : 'dark'
-                T(!dark)
-              }}
-            >
-              {dark ? <Sun /> : <Moon />}
             </button>
           </div>
         </nav>
@@ -361,7 +356,7 @@ export default function Home() {
       </main>
       <WhatsAppSupport role="patient" d={d} t={t} lastError={notice} />
       {notice && (
-        <div className="toast" role="status">
+        <div className={'toast' + (noticeError ? ' error' : '')} role={noticeError ? 'alert' : 'status'}>
           {notice}
         </div>
       )}

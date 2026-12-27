@@ -1,7 +1,7 @@
 'use client'
 import Link from 'next/link'
 import {useEffect,useRef,useState} from 'react'
-import {Building2,Languages,LockKeyhole,Moon,ShieldAlert,Sun,Truck} from 'lucide-react'
+import {Building2,Languages,LockKeyhole,ShieldAlert,Truck} from 'lucide-react'
 import Field from '../Field'
 import Staff from '../Staff'
 import {WhatsAppSupport} from '../SupportTools'
@@ -21,8 +21,8 @@ export default function RoleApp({
   const [session, setSession] = useState<Session | null>(null)
   const [tab, setTab] = useState<RoleTab>(fixedRole ?? 'hospital')
   const [hi, setHi] = useState(false)
-  const [dark, setDark] = useState(false)
   const [notice, setNotice] = useState('')
+  const [noticeError, setNoticeError] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [lastSync, setLastSync] = useState(0)
   const [replacementKey, setReplacementKey] = useState('')
@@ -105,11 +105,13 @@ export default function RoleApp({
   function logged(s: Session) {
     if (fixedRole === 'admin' && s.role !== 'admin') {
       void staffReq({op: 'logout'}, s.token).catch(() => {})
+      setNoticeError(true)
       setNotice(t('Only Admin access keys are allowed in MediFlow Admin.', 'MediFlow Admin में केवल एडमिन की अनुमति है।'))
       return
     }
     if (fixedRole === 'hospital' && !s.role.startsWith('hospital:')) {
       void staffReq({op: 'logout'}, s.token).catch(() => {})
+      setNoticeError(true)
       setNotice(t('Only Hospital access keys are allowed in MediFlow Hospital.', 'MediFlow Hospital में केवल अस्पताल की अनुमति है।'))
       return
     }
@@ -125,6 +127,7 @@ export default function RoleApp({
     lock.current = true
     epoch.current++
     setNotice('')
+    setNoticeError(false)
     try {
       const r = await fetch('/api/portal', {
         method: 'POST',
@@ -139,15 +142,18 @@ export default function RoleApp({
       const x = (await r.json()) as Data & {error?: string; issuedKey?: string}
       if (!r.ok) {
         if (s && (r.status === 401 || r.status === 403)) clearStaff()
+        setNoticeError(true)
         setNotice(x.error || t('Could not save.', 'सहेजा नहीं गया।'))
         return false
       }
       const issued = x.issuedKey
       delete x.issuedKey
       if (s && sref.current?.token === s.token) setSd(x)
+      setNoticeError(false)
       setNotice(t('Saved securely', 'सुरक्षित सहेजा गया'))
       return issued || true
     } catch {
+      setNoticeError(true)
       setNotice(t('Could not save.', 'सहेजा नहीं गया।'))
       return false
     } finally {
@@ -181,7 +187,6 @@ export default function RoleApp({
     const init = () => {
       if (!active) return
       setHi(localStorage.lang === 'hi')
-      setDark(localStorage.theme === 'dark')
       void load()
     }
     const timer = setTimeout(init, 0)
@@ -197,8 +202,7 @@ export default function RoleApp({
 
   useEffect(() => {
     document.documentElement.lang = hi ? 'hi' : 'en'
-    document.documentElement.classList.toggle('dark', dark)
-  }, [hi, dark])
+  }, [hi])
 
   useEffect(() => {
     if (!notice) return
@@ -257,15 +261,6 @@ export default function RoleApp({
             >
               <Languages size={18} />
               {hi ? 'English' : 'हिन्दी'}
-            </button>
-            <button
-              aria-label="Toggle dark mode"
-              onClick={() => {
-                localStorage.theme = dark ? 'light' : 'dark'
-                setDark(!dark)
-              }}
-            >
-              {dark ? <Sun /> : <Moon />}
             </button>
           </div>
         </nav>
@@ -327,7 +322,7 @@ export default function RoleApp({
       </main>
       <WhatsAppSupport role={activeTab} d={sd || d} t={t} lastError={notice} />
       {notice && (
-        <div className="toast" role="status">
+        <div className={'toast' + (noticeError ? ' error' : '')} role={noticeError ? 'alert' : 'status'}>
           {notice}
         </div>
       )}
