@@ -8,7 +8,7 @@ import {WhatsAppSupport} from '../SupportTools'
 import {UpdateChecker} from '../UpdateChecker'
 import {KeyDisplay,StaffLogin,staffReq,type Session} from '../StaffAuth'
 import {initial,type Data} from '../data'
-import {bindAudioUnlock,playAlertTone} from '../alerts'
+import {bindAudioUnlock,notifySystem,playEmergencySiren,requestAlertPermission,stopEmergencySiren} from '../alerts'
 
 export type RoleTab = 'hospital' | 'admin' | 'driver'
 
@@ -27,6 +27,7 @@ export default function RoleApp({
   const [loaded, setLoaded] = useState(false)
   const [lastSync, setLastSync] = useState(0)
   const [replacementKey, setReplacementKey] = useState('')
+  const [sirenAlert, setSirenAlert] = useState('')
 
   const lock = useRef(false)
   const sref = useRef<Session | null>(null)
@@ -82,8 +83,15 @@ export default function RoleApp({
                 p => p.status === 'pending' && !knownStaffPasses.current?.has(p.code),
               )
               if (incoming.length > 0) {
-                playAlertTone(incoming.some(p => p.severity === 3) ? 'critical' : 'incoming')
+                playEmergencySiren('hospital')
+                notifySystem('MediFlow EMERGENCY SIREN', `${incoming.length} new incoming request (${incoming[0].code})`)
                 setNoticeError(false)
+                setSirenAlert(
+                  t(
+                    `EMERGENCY SIREN · ${incoming.length} incoming request (${incoming[0].code})`,
+                    `आपातकालीन सायरन · ${incoming.length} नया अनुरोध प्राप्त (${incoming[0].code})`,
+                  ),
+                )
                 setNotice(
                   t(
                     `${incoming.length} new incoming request (${incoming[0].code})`,
@@ -139,6 +147,7 @@ export default function RoleApp({
     sref.current = s
     setSession(s)
     setSd(null)
+    requestAlertPermission()
     void load()
   }
 
@@ -310,6 +319,20 @@ export default function RoleApp({
         {(sd?.alert || d.alert) && (
           <div className="codered">
             CODE RED · {t('Admin emergency alert active', 'एडमिन आपातकालीन अलर्ट सक्रिय')}
+          </div>
+        )}
+        {sirenAlert && (
+          <div className="codered line" role="alert">
+            <span>{sirenAlert}</span>
+            <button
+              type="button"
+              onClick={() => {
+                stopEmergencySiren()
+                setSirenAlert('')
+              }}
+            >
+              {t('Stop Siren', 'सायरन बंद करें')}
+            </button>
           </div>
         )}
 

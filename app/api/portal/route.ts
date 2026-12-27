@@ -50,10 +50,10 @@ async function run(req:Request){try{
  if(role)return noStore({},403);const h=available(d,a.i)
  if(!h.verification||!h.name||!h.fresh||!h.on||!matchesSpecialty(h.spec,a.category)||a.icu&&!h.beds||a.general&&!h.general||a.vent&&!h.vent||a.oxygen&&!h.oxygen||a.bank&&!h.bloodBank||(Number(a.icu)+Number(a.general)+Number(!!a.bedType)>1)||a.bedType&&!h.extraBeds[a.bedType]||a.whatsappConsent&&(!a.phone||!isIntlPhone(a.phone))||d.passes.length>=500)return noStore({error:'Requested resources unavailable.'},409)
  const verifiedPhone=!!a.phone&&await phoneVerified(user,a.phone);const {op,consent,parallel,...fields}=a
- if(parallel&&d.passes.length<=497){
+ if(parallel&&d.passes.length<=495){
   const ranked=rankHospitalsForCase(d,{cat:a.category,sub:a.sub,sev:a.severity,bed:a.icu?'icu':a.general?'general':a.bedType||'none',oxygen:a.oxygen,vent:a.vent,bank:a.bank,ambulance:a.ambulance,preferAffordable:a.preferAffordable})
-  const others=ranked.filter(r=>r.hospital.i!==a.i).slice(0,2)
-  const raceId=crypto.randomUUID().slice(0,8),targets=[a.i,...others.map(x=>x.hospital.i)],raceSla=60000
+  const others=ranked.filter(r=>r.hospital.i!==a.i).slice(0,4)
+  const raceId=crypto.randomUUID().slice(0,8),targets=[a.i,...others.map(x=>x.hospital.i)],raceSla=a.slaMs??60000
   for(let idxPos=targets.length-1;idxPos>=0;idxPos--){
    const ti=targets[idxPos],th=available(d,ti)
    let rCode='MF-'+crypto.randomUUID().slice(0,4).toUpperCase();while(d.passes.some(p=>p.code===rCode))rCode='MF-'+crypto.randomUUID().slice(0,4).toUpperCase()

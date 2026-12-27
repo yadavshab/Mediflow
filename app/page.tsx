@@ -8,7 +8,7 @@ import {UpdateChecker} from './UpdateChecker'
 import Footer from './Footer'
 import {initial,type Data} from './data'
 import {DEFAULT_RESPONSE_SLA_MS} from './triage'
-import {bindAudioUnlock,playAlertTone} from './alerts'
+import {bindAudioUnlock,notifySystem,playAlertTone,playEmergencySiren,requestAlertPermission} from './alerts'
 
 const nowMs = () => Date.now()
 
@@ -37,6 +37,7 @@ export default function Home() {
       if (change) {
         NE(false)
         playAlertTone('accepted')
+        notifySystem('MediFlow: Request Updated', `${x.h[change.i]?.name || 'Hospital'} marked request ${change.status}.`)
         N(
           t(
             'Your request was ' + (change.status === 'accept' ? 'accepted' : 'completed') + '. Your pass is ready.',
@@ -46,6 +47,7 @@ export default function Home() {
       } else if (escalated) {
         NE(false)
         playAlertTone('escalated')
+        notifySystem('MediFlow: Auto-Escalated', `Forwarded to ${x.h[escalated.i]?.name || 'next hospital'}.`)
         N(
           t(
             'Auto-forwarded to next AI best match: ' + (x.h[escalated.i]?.name || 'Hospital'),
@@ -120,10 +122,18 @@ export default function Home() {
       D(x)
       F(true)
       LS(nowMs())
-      if (body.op === 'book') go(1)
+      if (body.op === 'book') {
+        requestAlertPermission()
+        playEmergencySiren('sos_sent')
+        go(1)
+      }
       if (waUrl) window.open(waUrl, '_blank', 'noopener,noreferrer')
       NE(false)
-      N(t('Changes saved securely', 'बदलाव सुरक्षित सहेजे गए'))
+      N(
+        body.op === 'book' && body.parallel
+          ? t('Emergency SOS broadcast with siren alert to top AI hospitals!', 'शीर्ष AI अस्पतालों को सायरन अलर्ट के साथ SOS भेजा गया!')
+          : t('Changes saved securely', 'बदलाव सुरक्षित सहेजे गए'),
+      )
       return issued || true
     } catch {
       NE(true)

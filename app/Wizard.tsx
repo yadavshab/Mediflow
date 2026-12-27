@@ -44,7 +44,7 @@ export default function Wizard({
   const [waConsent, WA] = useState(false)
   const [autoSwitch, AutoSwitch] = useState(true)
   const [slaMs, SlaMs] = useState(DEFAULT_RESPONSE_SLA_MS)
-  const [parallel, Parallel] = useState(false)
+  const [parallel, Parallel] = useState(true)
   const [preferAffordable, PreferAffordable] = useState(false)
   const [sbarNote, SbarNote] = useState('')
   const [aiReasoning, AiReasoning] = useState('')
@@ -95,8 +95,8 @@ export default function Wizard({
     ambulance ? t('Ambulance', 'एम्बुलेंस') : null,
   ].filter(Boolean)
 
-  function applyVoice(text: string) {
-    SbarNote(text.trim().slice(0, 240))
+  function matchIssue(text: string, speak: boolean) {
+    SbarNote(text.slice(0, 240))
     const guess = inferDiseaseTriage(text)
     if (!guess) return
     C(guess.cat)
@@ -113,8 +113,14 @@ export default function Wizard({
     if (guess.vent) W(true)
     if (guess.bank) K(true)
     if (guess.ambulance) A(true)
-    const label = `${categories[guess.cat]?.[hi ? 1 : 0]} · ${(hi ? severityHi : severity)[matchedSev]}`
-    speakText(label)
+    if (speak) {
+      const label = `${categories[guess.cat]?.[hi ? 1 : 0]} · ${(hi ? severityHi : severity)[matchedSev]}`
+      speakText(label)
+    }
+  }
+
+  function applyVoice(text: string) {
+    matchIssue(text, true)
   }
 
   async function submit() {
@@ -219,15 +225,25 @@ export default function Wizard({
           <>
             <div className="sosbox">
               <div className="line">
-                <b>{t('1-Tap Emergency SOS (Skip Steps)', '1-टैप आपातकालीन SOS (तुरंत भेजें)')}</b>
-                <span className="tag warn">{t('2-min auto-failover', '2 मिनट ऑटो-फ़ॉरवर्ड')}</span>
+                <b>{t('AI Instant Dispatch · Auto-Suggest & Ping 4–5 Hospitals', 'AI तुरंत SOS · अपने-आप 4–5 अस्पतालों को अनुरोध भेजें')}</b>
+                <span className="tag warn">{t('Siren Alert + 60s Race', 'सायरन अलर्ट + 60s रेस')}</span>
               </div>
               <small>
                 {t(
-                  'Pick an emergency, enter patient name, and dispatch directly to the #1 AI-matched hospital.',
-                  'समस्या चुनें, नाम लिखें और सीधे #1 AI अस्पताल को तुरंत अनुरोध भेजें।',
+                  'Describe your issue or pick an emergency below — AI automatically ranks the top 4–5 matching hospitals and dispatches to all of them at once.',
+                  'समस्या लिखें या चुनें — AI तुरंत शीर्ष 4–5 उपयुक्त अस्पताल चुनकर सभी को एक साथ अनुरोध व सायरन अलर्ट भेजेगा।',
                 )}
               </small>
+              <input
+                className="patientinput"
+                value={sbarNote}
+                maxLength={240}
+                onChange={e => matchIssue(e.target.value, false)}
+                placeholder={t(
+                  'Type patient issue (e.g. Chest pain ICU, Road accident bleeding, Snake bite, Kidney dialysis…)',
+                  'मरीज़ की समस्या लिखें (जैसे: सीने में दर्द ICU, एक्सीडेंट, सांस की तकलीफ, सांप काटना…)',
+                )}
+              />
               <div className="choices">
                 {[
                   [0, 1, t('Heart / Chest', 'हृदय / सीने में दर्द')],
@@ -276,7 +292,7 @@ export default function Wizard({
                   disabled={busy || !nameValid || !phoneValid}
                   onClick={() => void quickSos()}
                 >
-                  {t('60s Parallel SOS · Top 3 AI Hospitals', '60 सेकंड समानांतर SOS · शीर्ष 3 अस्पताल')} <ArrowRight size={17} />
+                  {t(`Send SOS to Top ${Math.min(5, Math.max(1, rankedHospitals.length))} AI Hospitals`, `शीर्ष ${Math.min(5, Math.max(1, rankedHospitals.length))} AI अस्पतालों को भेजें`)} <ArrowRight size={17} />
                 </button>
               </div>
               <label className="consent" style={{margin: '4px 0 0'}}>
@@ -287,6 +303,31 @@ export default function Wizard({
                 />
                 {t('Prioritize Govt / PM-JAY / low-cost hospitals', 'सरकारी / PM-JAY / किफ़ायती अस्पतालों को प्राथमिकता दें')}
               </label>
+              {cat >= 0 && rankedHospitals.length > 0 && (
+                <div className="altlist" style={{marginTop: 6}}>
+                  <small>
+                    <b>
+                      {t('AI Auto-Suggested Hospitals Ready for Broadcast', 'AI द्वारा चुने गए शीर्ष अस्पताल')}{' '}
+                      ({Math.min(5, rankedHospitals.length)}):
+                    </b>
+                  </small>
+                  {rankedHospitals.slice(0, 5).map((r, idx) => (
+                    <div className="altitem" key={r.hospital.i}>
+                      <div>
+                        <b>
+                          #{idx + 1} {r.hospital.name}
+                        </b>{' '}
+                        <span className="aibadge">{r.score}%</span>
+                        <br />
+                        <small>{(hi ? r.reasonsHi : r.reasonsEn).join(' · ') || r.hospital.address}</small>
+                      </div>
+                      <small>
+                        ICU {r.hospital.beds} · O₂ {r.hospital.oxygen}
+                      </small>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
             {aiReasoning && (
               <div className="aimatch" role="status">
@@ -653,8 +694,8 @@ export default function Wizard({
               <label className="consent">
                 <input type="checkbox" checked={parallel} onChange={e => Parallel(e.target.checked)} />
                 {t(
-                  '60s Parallel First-Accept-Wins (ping Top 3 AI hospitals simultaneously; first accept locks pass)',
-                  '60 सेकंड समानांतर रेस (शीर्ष 3 AI अस्पतालों को एक साथ भेजें; पहला स्वीकार करने वाला लॉक होगा)',
+                  'AI Multi-Hospital Broadcast (ping Top 4–5 AI hospitals simultaneously; first accept locks pass)',
+                  'AI बहु-अस्पताल ब्रॉडकास्ट (शीर्ष 4–5 AI अस्पतालों को एक साथ भेजें; पहला स्वीकार करने वाला लॉक होगा)',
                 )}
               </label>
               <label className="consent">
